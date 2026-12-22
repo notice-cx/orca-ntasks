@@ -16,11 +16,13 @@ interface RowProps {
   readonly facts: OrcaNode
   readonly id: string
   readonly onPress: () => void
+  /** For a list that can show one task twice. */
+  readonly rowKey?: string
 }
 
 /** The whole row is one button. The id keeps its width, and the facts give way. */
-export const PressRow = ({ mark, title, facts, id, onPress }: RowProps) => (
-  <ListItem key={id} onPress={onPress}>
+export const PressRow = ({ mark, title, facts, id, onPress, rowKey = id }: RowProps) => (
+  <ListItem key={rowKey} onPress={onPress}>
     <Box direction="row" align="start" gap="sm">
       {mark}
       <Box grow gap="xs">
@@ -134,6 +136,7 @@ export const EpicRow = ({ epic, ready }: { epic: Epic; ready: number }) =>
 export const LinkedRow = ({ title, how, epic, ...row }: Omit<RowProps, 'facts'> & { how: string; epic?: Epic }) =>
   PressRow({
     ...row,
+    rowKey: `${how} ${row.id}`,
     title: title || row.id,
     facts: (
       <>

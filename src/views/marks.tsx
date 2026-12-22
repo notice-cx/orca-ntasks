@@ -30,8 +30,6 @@ function Mark({ name, width = 16, height = width, alt = '', line }: MarkProps & 
   )
 }
 
-const themed = (name: string) => `${name}-${env.theme.colorScheme}`
-
 export type StateMarkName = 'open' | 'in-progress' | 'waiting' | 'blocked' | 'parked' | 'done'
 const STATE_MARKS: Record<TaskState, StateMarkName> = {
   open: 'open',
@@ -44,7 +42,7 @@ const STATE_MARKS: Record<TaskState, StateMarkName> = {
 }
 
 export const StateSymbol = ({ name, size = 14, alt }: { name: StateMarkName; size?: number; alt?: string }) => (
-  <Mark name={themed(`state-${name}`)} width={size} alt={alt} />
+  <Mark name={`state-${name}`} width={size} alt={alt} />
 )
 
 /** The state's words stand beside it, so it says nothing itself. */
@@ -65,7 +63,7 @@ export function KindMark({
   named?: boolean
 }) {
   const amber = asks && (kind === 'approval' || kind === 'decision' || kind === 'steps')
-  return <Mark name={themed(`${amber ? 'ask' : 'kind'}-${kind}`)} alt={named ? KINDS[kind] : ''} line={line} />
+  return <Mark name={`${amber ? 'ask' : 'kind'}-${kind}`} alt={named ? KINDS[kind] : ''} line={line} />
 }
 
 /** Colour goes only to what to do first. The rest say their figure quietly. */
@@ -81,7 +79,7 @@ export function PriorityMark({ priority, named = true }: { priority: number; nam
     )
   return (
     <Mark
-      name={themed(`priority-${figure}`)}
+      name={figure === 0 ? 'priority-0' : `priority-1-${env.theme.colorScheme}`}
       width={22}
       height={16}
       alt={named ? `${priorityName(figure)} priority` : ''}
@@ -97,7 +95,7 @@ export function ProgressRing({ done, total }: { done: number; total: number }) {
 
 /** Its name stands beside it. */
 export const ActorMark = ({ actor, size = 16 }: { actor: Pick<Actor, 'kind'>; size?: number }) => (
-  <Mark name={actor.kind === 'claude' ? 'who-claude' : themed(`who-${actor.kind}`)} width={size} />
+  <Mark name={`who-${actor.kind}`} width={size} />
 )
 
 /** The first letter of the Area's prefix on a colour of its own. Its name stands beside it. */

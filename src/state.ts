@@ -35,7 +35,6 @@ const CLAIM_CHECK_MS = 20_000
 const CHECK_MS = 60_000
 const RETRY_MS = 3_000
 const SEARCH_DELAY_MS = 300
-export const PAGE = 5
 export const ALL_AREAS = 'all'
 
 /** Null until the worker first answers. */

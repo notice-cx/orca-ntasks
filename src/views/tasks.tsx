@@ -28,7 +28,6 @@ import {
   board,
   boardFailure,
   found,
-  PAGE,
   pickedArea,
   refresh,
   refreshing,
@@ -41,8 +40,10 @@ import {
   words,
   type Tab as TabName
 } from '../state'
+import { count } from '../words'
 import { AreaMark, StateSymbol, type StateMarkName } from './marks'
 import { Problem, Quiet } from './parts'
+import { MOST_ROWS, PAGE, share } from './room'
 import { EpicRow, ReadyRow, StateRow, WaitingRow } from './rows'
 
 const TABS: Record<TabName, { label: string; mark: StateMarkName; empty: { title: string; note: string } }> = {
@@ -101,19 +102,26 @@ function entriesOf(now: Board, name: 'ready' | 'waiting', { areaId }: TaskArea):
   return entries
 }
 
-function AreaGroup({ now, one, name }: { now: Board; one: TaskArea; name: 'ready' | 'waiting' }) {
-  const entries = entriesOf(now, name, one)
-  if (entries.length === 0) return null
-  const key = `${name} ${one.areaId}`
-  const limit = read(shown)[key] ?? PAGE
-  const more = entries.length - limit
+interface AreaGroupProps {
+  readonly now: Board
+  readonly one: TaskArea
+  readonly name: 'ready' | 'waiting'
+  readonly entries: readonly Entry[]
+  readonly visible: number
+  /** How many more rows Orca has room for. */
+  readonly room: number
+}
+
+function AreaGroup({ now, one, name, entries, visible, room }: AreaGroupProps) {
+  const more = entries.length - visible
+  const next = Math.min(more, PAGE * 4, room)
   const epics = new Map(now.epics.map((epic) => [epic.ref.id, epic.title]))
   return (
-    <Stack key={one.areaId} gap="xs">
+    <Stack gap="xs">
       <AreaHeading one={one} count={entries.filter((entry) => entry.kind === 'task').length} />
       <List label={one.name}>
         {entries
-          .slice(0, limit)
+          .slice(0, visible)
           .map((entry) =>
             entry.kind === 'epic'
               ? EpicRow(entry)
@@ -122,17 +130,21 @@ function AreaGroup({ now, one, name }: { now: Board; one: TaskArea; name: 'ready
                 : ReadyRow({ item: entry.item, epic: epics.get(entry.item.parent ?? '') })
           )}
       </List>
-      {more > 0 ? (
+      {next > 0 ? (
         <Row>
           <Button
             size="xs"
             variant="ghost"
             icon="expand"
-            onPress={() => update(shown, (last) => ({ ...last, [key]: limit + PAGE * 4 }))}
+            onPress={() => update(shown, (last) => ({ ...last, [`${name} ${one.areaId}`]: visible + next }))}
           >
-            Show {Math.min(more, PAGE * 4)} more
+            Show {next} more
           </Button>
         </Row>
+      ) : more > 0 ? (
+        <Box paddingX="sm">
+          <Text muted size="xs">{`${more} more. Search to find them.`}</Text>
+        </Box>
       ) : null}
     </Stack>
   )
@@ -158,14 +170,30 @@ function TabContent({ now, name }: { now: Board; name: TabName }) {
   if (name === 'started') {
     const rows = now.started.filter(({ task }) => picked === ALL_AREAS || task.ref.areaId === picked)
     if (rows.length === 0) return <Empty name={name} />
-    return <List label="Started from this Orca">{rows.map(({ task }) => StateRow({ item: task, started: true }))}</List>
+    return (
+      <List label="Started from this Orca">
+        {rows.slice(0, MOST_ROWS).map(({ task }) => StateRow({ item: task, started: true }))}
+      </List>
+    )
   }
-  if (areas.every((one) => entriesOf(now, name, one).length === 0)) return <Empty name={name} />
+  const groups = areas
+    .map((one) => ({ one, entries: entriesOf(now, name, one) }))
+    .filter(({ entries }) => entries.length > 0)
+  if (groups.length === 0) return <Empty name={name} />
+  const opened = read(shown)
+  const { rows, left } = share(
+    groups.map(({ one, entries }) => ({ rows: entries.length, wanted: opened[`${name} ${one.areaId}`] ?? 0 }))
+  )
+  const hidden = rows.filter((visible) => visible === 0).length
   return (
     <Stack gap="lg">
-      {areas.map((one) => (
-        <AreaGroup key={one.areaId} now={now} one={one} name={name} />
-      ))}
+      {groups.map((group, index) => {
+        const visible = rows[index] ?? 0
+        return visible === 0 ? null : (
+          <AreaGroup key={group.one.areaId} now={now} {...group} name={name} visible={visible} room={left} />
+        )
+      })}
+      {hidden === 0 ? null : <Text muted>{`${count(hidden, 'more Area')}. Pick one above to see its tasks.`}</Text>}
     </Stack>
   )
 }

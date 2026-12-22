@@ -2,8 +2,10 @@
  * Draws the small symbols the panel shows into assets/marks/: `node tools/marks.mjs`.
  *
  * Orca's panels take images from the plugin's folder and no drawings, so each symbol is a PNG, four
- * times the size it is shown at. The states, kinds and priorities look as they do in Ntasks. A
- * symbol whose colour must change with the theme has a file for each.
+ * times the size it is shown at. The states, kinds and priorities look as they do in Ntasks.
+ *
+ * Orca loads 64 different images for an open panel and draws an empty frame for any further one.
+ * So a symbol has one file for light and dark, and there are at most 64.
  *
  * It needs Google Chrome, and nothing from npm. On another system, set CHROME to its program.
  */
@@ -17,36 +19,17 @@ const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 const FOLDER = fileURLToPath(new URL('../assets/marks/', import.meta.url))
 const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
 
-const THEMES = {
-  light: {
-    paper: '#fff',
-    quiet: '#696B76',
-    ink: '#33343C',
-    accent: '#2745D4',
-    wait: '#B57100',
-    block: '#D22F3D',
-    done: '#1E8A4F',
-    top: '#9429A5',
-    high: '#FCE9FE',
-    onHigh: '#9429A5',
-    person: '#E3E3EA',
-    blossom: '#000'
-  },
-  dark: {
-    paper: '#17171B',
-    quiet: '#9A9DA8',
-    ink: '#E6E6EC',
-    accent: '#6D87FF',
-    wait: '#F0B13C',
-    block: '#F2565F',
-    done: '#46C486',
-    top: '#A441B3',
-    high: '#47234C',
-    onHigh: '#E7A9F1',
-    person: '#3A3B46',
-    blossom: '#fff'
-  }
+/** Each reads on light and on dark: at least 3 to 1 against both. */
+const c = {
+  quiet: '#7C7E8A',
+  accent: '#5470F2',
+  wait: '#C07A08',
+  block: '#E0444F',
+  done: '#27995A',
+  top: '#A441B3'
 }
+/** The tag for high priority is pale, so it has a file for each theme. */
+const HIGH = { light: ['#FCE9FE', '#9429A5'], dark: ['#47234C', '#E7A9F1'] }
 /** The tile of an Area: its prefix's first letter, white on one of these, with its name beside it. */
 const HUES = ['#5C6B00', '#0A776E', '#0B7391', '#2A67B0', '#B03D76', '#A2552C']
 
@@ -93,34 +76,32 @@ const letters = (text, x, y, size, colour) =>
   `<text x="${x}" y="${y}" text-anchor="middle" font-family='${FONT}' font-weight="650" font-size="${size}" fill="${colour}">${text}</text>`
 
 const marks = {}
-for (const [theme, c] of Object.entries(THEMES)) {
-  const states = {
-    open: ring(c.quiet),
-    'in-progress': `${ring(c.accent)}<path d="M7 3.75a3.25 3.25 0 0 1 0 6.5z" fill="${c.accent}"/>`,
-    waiting: `${ring(c.wait)}<circle cx="7" cy="7" r="2.4" fill="${c.wait}"/>`,
-    blocked: `<circle cx="7" cy="7" r="6" fill="${c.block}"/><rect x="3.6" y="6.15" width="6.8" height="1.7" rx=".85" fill="${c.paper}"/>`,
-    parked: ring(c.quiet, 'stroke-dasharray="2.4 1.72"'),
-    done: `<circle cx="7" cy="7" r="6" fill="${c.done}"/><path d="M4.3 7.2l1.8 1.8 3.6-3.8" fill="none" stroke="${c.paper}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
-  }
-  for (const [name, body] of Object.entries(states)) marks[`state-${name}-${theme}`] = svg(14, 14, '0 0 14 14', body)
-  for (const kind of ['task', 'bug', 'feature', 'epic', 'decision', 'approval', 'steps', 'chore', 'other'])
-    marks[`kind-${kind}-${theme}`] = icon(kind, c.quiet)
-  // Amber is the colour of what waits for the person, here as in Ntasks.
-  for (const kind of ['decision', 'approval', 'steps']) marks[`ask-${kind}-${theme}`] = icon(kind, c.wait)
-  const tag = (figure, fill, ink) =>
-    svg(22, 16, '0 0 22 16', `<rect width="22" height="16" rx="4" fill="${fill}"/>${letters(figure, 11, 12, 11, ink)}`)
-  marks[`priority-0-${theme}`] = tag('P0', c.top, '#fff')
-  marks[`priority-1-${theme}`] = tag('P1', c.high, c.onHigh)
-  marks[`who-codex-${theme}`] = svg(16, 16, '176 176 364 364', `<path fill="${c.blossom}" d="${BLOSSOM}"/>`)
-  marks[`who-agent-${theme}`] = icon('agent', c.ink)
-  marks[`who-person-${theme}`] = svg(
-    16,
-    16,
-    '0 0 24 24',
-    `<circle cx="12" cy="12" r="12" fill="${c.person}"/><g transform="translate(5.4 4.4) scale(.55)" fill="none" stroke="${c.ink}" stroke-width="3" stroke-linecap="round">${ICONS.person}</g>`
-  )
+const states = {
+  open: ring(c.quiet),
+  'in-progress': `${ring(c.accent)}<path d="M7 3.75a3.25 3.25 0 0 1 0 6.5z" fill="${c.accent}"/>`,
+  waiting: `${ring(c.wait)}<circle cx="7" cy="7" r="2.4" fill="${c.wait}"/>`,
+  blocked: `<circle cx="7" cy="7" r="6" fill="${c.block}"/><rect x="3.6" y="6.15" width="6.8" height="1.7" rx=".85" fill="#fff"/>`,
+  parked: ring(c.quiet, 'stroke-dasharray="2.4 1.72"'),
+  done: `<circle cx="7" cy="7" r="6" fill="${c.done}"/><path d="M4.3 7.2l1.8 1.8 3.6-3.8" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
 }
-/** How much is done, in eighths. One green reads on both themes. */
+for (const [name, body] of Object.entries(states)) marks[`state-${name}`] = svg(14, 14, '0 0 14 14', body)
+for (const kind of ['task', 'bug', 'feature', 'epic', 'decision', 'approval', 'steps', 'chore', 'other'])
+  marks[`kind-${kind}`] = icon(kind, c.quiet)
+// Amber is the colour of what waits for the person, here as in Ntasks.
+for (const kind of ['decision', 'approval', 'steps']) marks[`ask-${kind}`] = icon(kind, c.wait)
+const tag = (figure, fill, ink) =>
+  svg(22, 16, '0 0 22 16', `<rect width="22" height="16" rx="4" fill="${fill}"/>${letters(figure, 11, 12, 11, ink)}`)
+marks['priority-0'] = tag('P0', c.top, '#fff')
+for (const [theme, [fill, ink]] of Object.entries(HIGH)) marks[`priority-1-${theme}`] = tag('P1', fill, ink)
+marks['who-codex'] = svg(16, 16, '176 176 364 364', `<path fill="${c.quiet}" d="${BLOSSOM}"/>`)
+marks['who-agent'] = icon('agent', c.quiet)
+marks['who-person'] = svg(
+  16,
+  16,
+  '0 0 24 24',
+  `<circle cx="12" cy="12" r="12" fill="${c.quiet}"/><g transform="translate(5.4 4.4) scale(.55)" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">${ICONS.person}</g>`
+)
+/** How much is done, in eighths. */
 for (let eighth = 0; eighth <= 8; eighth++) {
   const around = 2 * Math.PI * 5.5
   marks[`progress-${eighth}`] = svg(
@@ -180,6 +161,7 @@ try {
   )
   const drawn = [...printed.matchAll(/<p>([\w-]+) data:image\/png;base64,([^<]+)<\/p>/gu)]
   const wanted = Object.keys(marks).length
+  if (wanted > 64) throw new Error(`${wanted} symbols are more than Orca loads.`)
   if (drawn.length !== wanted) throw new Error(`Chrome drew ${drawn.length} of ${wanted} symbols.`)
   rmSync(FOLDER, { recursive: true, force: true })
   mkdirSync(FOLDER, { recursive: true })
