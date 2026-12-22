@@ -40,6 +40,18 @@
       "alt": "A ready task with its project, agent and Start button, the same task with Open workspace, and a decision with two choices.",
       "caption": "Confirm the project and the agent, then press Start.",
       "theme": "dark"
+    },
+    {
+      "path": "assets/change-light.png",
+      "alt": "A task offering to let Orca change tasks, the form that closes a task with what shows each point is met, and a task claimed from Orca with Release and Close.",
+      "caption": "Comment on, claim and close tasks from the panel.",
+      "theme": "light"
+    },
+    {
+      "path": "assets/change-dark.png",
+      "alt": "A task offering to let Orca change tasks, the form that closes a task with what shows each point is met, and a task claimed from Orca with Release and Close.",
+      "caption": "Comment on, claim and close tasks from the panel.",
+      "theme": "dark"
     }
   ],
   "engines": {
