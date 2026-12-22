@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Callout,
-  Field,
   Heading,
   IconButton,
   Link,
@@ -13,103 +12,28 @@ import {
   read,
   RelativeTime,
   Row,
-  Select,
   Skeleton,
-  Spinner,
   Stack,
-  Text,
-  update,
-  type OrcaNode
+  Text
 } from 'orca'
 import type { TaskDetail } from '../ntasks/source'
 import {
   board,
   closeTask,
-  form,
   openFailure,
   openInBrowser,
   openTask,
   openWorkspace,
   readTask,
-  start,
-  starting,
   startNotes,
   type OpenTask
 } from '../state'
 import { priorityName, stateWord } from '../words'
 import { ChangeActions, CommentBox } from './change'
+import { StartTask } from './launch'
 import { ActorMark, AreaMark, KindMark, kindOf, PriorityMark, StateMark, StateSymbol } from './marks'
-import { Back, Checklist, Chip, Problem } from './parts'
+import { Back, Checklist, Chip, Main, Problem } from './parts'
 import { LinkedRow } from './rows'
-
-/** The project, the agent and the press that starts it. */
-function StartForm({ detail }: { detail: TaskDetail }) {
-  const now = read(form)
-  if (now === null) return <Skeleton label="Reading your projects" lines={3} />
-  const failure = now.failure === null ? null : <Problem message={now.failure.message} />
-  if (now.options === null) return failure
-  const { projects, agents } = now.options
-  if (projects.length === 0)
-    return (
-      <Callout tone="warning" icon="folder" title="Add a Git project to Orca first">
-        <Text>An agent works in a workspace of its own, which Orca creates from a Git project.</Text>
-      </Callout>
-    )
-  const busy = read(starting).has(detail.ref.id)
-  const agent = agents.find((one) => one.id === now.agent)?.name ?? now.agent
-  return (
-    <StartBox>
-      <Field label="Project" required>
-        <Select
-          label="Project"
-          labelHidden
-          placeholder="Choose a project"
-          value={now.projectKey}
-          options={projects.slice(0, 500).map((one) => ({ value: one.key, label: one.name }))}
-          onChange={(projectKey) => update(form, (last) => (last === null ? last : { ...last, projectKey }))}
-          disabled={busy}
-        />
-      </Field>
-      <Select
-        label="Agent"
-        value={now.agent}
-        options={agents.map((one) => ({ value: one.id, label: one.name }))}
-        onChange={(id) => update(form, (last) => (last === null ? last : { ...last, agent: id }))}
-        disabled={busy}
-      />
-      {failure}
-      {busy ? (
-        <Spinner label="Creating the workspace" />
-      ) : (
-        <Main icon="play" onPress={() => void start(detail.ref)} disabled={now.projectKey === ''}>
-          Start {agent}
-        </Main>
-      )}
-    </StartBox>
-  )
-}
-
-const StartBox = ({ children }: { children?: OrcaNode }) => (
-  <Box border radius="lg" background="card" padding="sm" gap="sm">
-    {children}
-  </Box>
-)
-
-interface MainProps {
-  readonly icon: 'play' | 'branch' | 'open-external'
-  readonly onPress: () => unknown
-  readonly disabled?: boolean
-  readonly children?: OrcaNode
-}
-
-/** The one button to press on a task, across its whole width. */
-const Main = ({ icon, onPress, disabled = false, children }: MainProps) => (
-  <Stack align="stretch">
-    <Button variant="solid" tone="accent" icon={icon} onPress={onPress} disabled={disabled}>
-      {children}
-    </Button>
-  </Stack>
-)
 
 function Actions({ open, detail }: { open: OpenTask; detail: TaskDetail }) {
   const { started } = open
@@ -132,7 +56,7 @@ function Actions({ open, detail }: { open: OpenTask; detail: TaskDetail }) {
         </Callout>
       )}
       {problem === null ? null : <Problem message={`Orca could not open the workspace: ${problem}`} />}
-      {detail.state === 'ready' && started === null ? <StartForm detail={detail} /> : null}
+      {detail.state === 'ready' && started === null ? <StartTask detail={detail} /> : null}
     </Stack>
   )
 }

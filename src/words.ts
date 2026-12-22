@@ -1,4 +1,5 @@
 /** The words the panel uses for what Ntasks stores as codes. */
+import type { Why } from './match'
 import type { Ask, TaskState } from './ntasks/source'
 
 const PRIORITIES = ['Top', 'High', 'Normal', 'Low', 'Lowest']
@@ -42,3 +43,10 @@ export const ASKS: Record<Ask, string> = {
 }
 
 export const count = (number: number, one: string, many = `${one}s`) => `${number} ${number === 1 ? one : many}`
+
+/** Why a project was picked for an Area. */
+export const WHY: Record<Why, (area: string) => string> = {
+  chosen: (area) => `Your choice for ${area}`,
+  repository: (area) => `Same repository as ${area}`,
+  name: (area) => `Same name as ${area}`
+}

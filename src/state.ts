@@ -1,5 +1,6 @@
 /** What the panel shows, and the requests that change it. */
 import { atom, derived, plugin, read, set, shell, update, type PanelContext } from 'orca'
+import type { Match } from './match'
 import type { Resolution } from './ntasks/api'
 import type { Change, TaskDetail, TaskItem, TaskRef } from './ntasks/source'
 import type { Answer, Board, Connection, FailureCode, StartOptions } from './protocol'
@@ -17,13 +18,6 @@ export interface OpenTask {
   readonly title: string
   readonly detail: TaskDetail | null
   readonly started: { readonly workspaceId: string; readonly workspaceName: string } | null
-  readonly failure: Failure | null
-}
-
-export interface StartForm {
-  readonly options: StartOptions | null
-  readonly projectKey: string
-  readonly agent: string
   readonly failure: Failure | null
 }
 
@@ -68,7 +62,11 @@ export const searchFailure = atom<Failure | null>(null)
 export const task = atom<OpenTask | null>(null)
 /** The open task, so the panel comes back to it. */
 const openRef = atom<TaskRef | null>('open', null, { persist: 'plugin' })
-export const form = atom<StartForm | null>(null)
+/** The projects, the agents and what is chosen, for every Area asked about so far. */
+export const launch = atom<StartOptions | null>(null)
+export const launchFailure = atom<Failure | null>(null)
+/** True while the person changes the project or the agent. */
+export const choosing = atom(false)
 /** Tasks an agent is being started on, by id. */
 export const starting = atom<ReadonlySet<string>>(new Set())
 /** What a start that ended left to say, by task id. */
@@ -192,7 +190,9 @@ function clearTasks(): void {
   set(found, null)
   set(task, null)
   set(openRef, null)
-  set(form, null)
+  set(launch, null)
+  set(launchFailure, null)
+  set(choosing, false)
   clearChanges()
 }
 
@@ -234,7 +234,8 @@ export async function search(): Promise<void> {
 }
 
 export async function openTask(ref: TaskRef, title: string): Promise<void> {
-  set(form, null)
+  set(launchFailure, null)
+  set(choosing, false)
   set(openFailure, null)
   clearChanges()
   set(openRef, ref)
@@ -251,9 +252,11 @@ export async function readTask(ref: TaskRef): Promise<void> {
       ? { ...now, title: answer.value.task.title, detail: answer.value.task, started: answer.value.started, failure }
       : { ...now, failure }
   })
-  if (!answer.ok || answer.value.task.state !== 'ready' || answer.value.started !== null) {
-    if (answer.ok && read(task)?.ref.id === ref.id) set(form, null)
-  } else if (read(form) === null) await readForm(ref)
+  if (!answer.ok || answer.value.started !== null || answer.value.task.state !== 'ready') return
+  // The task's own Area: a linked task can be in another than the one it was opened from.
+  const { areaId } = answer.value.task.ref
+  if (read(launch) === null) set(launchFailure, null)
+  if (read(launch)?.areas[areaId]?.projectKey == null) await readLaunch([areaId])
 }
 
 /** Makes one change to the open task, then shows the task as Ntasks has it, whatever the answer. */
@@ -289,30 +292,48 @@ export function whenAllowed(at: 'actions' | 'comment', work: () => void): void {
 export function closeTask(): void {
   set(task, null)
   set(openRef, null)
-  set(form, null)
+  set(launchFailure, null)
+  set(choosing, false)
   clearChanges()
   void refresh(true)
 }
 
-/** Fills in the project and agent for a ready task, from the last start in its Area. */
-async function readForm(ref: TaskRef): Promise<void> {
-  const answer = await ask(plugin.request('start.options', { ref }))
-  if (read(task)?.ref.id !== ref.id) return
-  if (!answer.ok) return set(form, { options: null, projectKey: '', agent: '', failure: await keep(answer) })
-  const { projects, projectKey, agent } = answer.value
-  const only = projects.length === 1 ? projects[0]?.key : undefined
-  set(form, { options: answer.value, projectKey: projectKey ?? only ?? '', agent, failure: null })
+/** Asks which project each Area's tasks belong to, and keeps what is known of other Areas. */
+async function readLaunch(areaIds: readonly string[]): Promise<void> {
+  const answer = await ask(plugin.request('start.options', { areaIds }))
+  if (!answer.ok) return set(launchFailure, await keep(answer))
+  update(launch, (now) => ({ ...answer.value, areas: { ...now?.areas, ...answer.value.areas } }))
+}
+
+/** Keeps the project for every task of the Area from now on, not only when one is started. */
+export async function chooseProject(areaId: string, projectKey: string): Promise<void> {
+  // The choice stays open, so what the person is using does not go away under them.
+  set(choosing, true)
+  const chosen: Match = { projectKey, why: 'chosen', likely: [] }
+  update(launch, (now) => (now === null ? now : { ...now, areas: { ...now.areas, [areaId]: chosen } }))
+  await choose({ areaId, projectKey })
+}
+
+export async function chooseAgent(agent: string): Promise<void> {
+  update(launch, (now) => (now === null ? now : { ...now, agent }))
+  await choose({ agent })
+}
+
+async function choose(choice: { areaId: string; projectKey: string } | { agent: string }): Promise<void> {
+  const answer = await ask(plugin.request('start.choose', choice))
+  set(launchFailure, answer.ok ? null : await keep(answer))
 }
 
 export async function start(ref: TaskRef): Promise<void> {
-  const filled = read(form)
-  if (filled === null || filled.projectKey === '' || read(starting).has(ref.id)) return
-  update(starting, (now) => new Set(now).add(ref.id))
+  const now = read(launch)
+  const projectKey = now?.areas[ref.areaId]?.projectKey ?? null
+  if (now === null || projectKey === null || read(starting).has(ref.id)) return
+  update(starting, (last) => new Set(last).add(ref.id))
   update(startNotes, ({ [ref.id]: _, ...others }) => others)
-  set(form, { ...filled, failure: null })
+  set(launchFailure, null)
+  set(choosing, false)
   try {
-    const { projectKey, agent } = filled
-    await plugin.request('start.run', { ref, projectKey, agent }, { timeoutMs: PATIENCE_MS })
+    await plugin.request('start.run', { ref, projectKey, agent: now.agent }, { timeoutMs: PATIENCE_MS })
     // The `start.ended` post carries the answer, here and when this request gives up first.
   } catch (error) {
     if ((error as { code?: string }).code === 'timeout') return
@@ -332,7 +353,6 @@ async function startEnded(
     const { agentProblem, ...started } = answer.value
     if (agentProblem !== null) update(startNotes, (now) => ({ ...now, [taskId]: agentProblem }))
     if (open?.ref.id === taskId) {
-      set(form, null)
       set(task, { ...open, started })
       clearTimeout(claimTimer)
       claimTimer = setTimeout(() => {
@@ -341,9 +361,11 @@ async function startEnded(
     }
   } else if (open?.ref.id === taskId) {
     const failure = await keep(answer)
-    update(form, (now) => (now === null ? now : { ...now, failure }))
+    // The project is gone from Orca: another can fit now.
+    if (failure.code === 'not_found') await readLaunch([open.ref.areaId])
+    set(launchFailure, failure)
     if (failure.code === 'not_ready') {
-      // The task read again has no Start form to hold the reason.
+      // The task read again has no Start button to hold the reason.
       update(startNotes, (now) => ({ ...now, [taskId]: failure.message }))
       await readTask(open.ref)
     }

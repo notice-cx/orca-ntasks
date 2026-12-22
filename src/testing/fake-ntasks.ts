@@ -44,6 +44,8 @@ export class FakeNtasks {
     }),
     apiTask('gdn-1', 'Show frost dates', { status: 'in_progress', assignee: 'agent:codex' })
   ]
+  /** Closed tasks whose change went somewhere. */
+  shipped: ApiTask[] = []
   epics: (ApiEpic & { area: string })[] = []
   version = 70
   /** Set to make every request fail, as with no network. */
@@ -154,6 +156,8 @@ export class FakeNtasks {
     if (url.pathname === '/api/workspaces') return Response.json({ workspaces: [WORKSPACE] })
     if (url.pathname === '/api/areas') return Response.json({ areas: AREAS })
     if (url.pathname === '/api/changes') return Response.json({ events: [], lastSeq: this.lastSeq })
+    if (url.pathname === '/api/tasks' && url.searchParams.has('stage'))
+      return Response.json({ tasks: this.shipped.filter((task) => areaOf(task.id)?.areaId === area), lastSeq: this.lastSeq })
     if (url.pathname === '/api/tasks')
       return Response.json({
         tasks: here.filter((task) => task.status !== 'closed'),

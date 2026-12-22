@@ -42,6 +42,8 @@ export interface ApiTask {
   readonly steps: readonly { readonly text: string; readonly done: unknown }[] | null
   readonly dependencies: readonly ApiLink[]
   readonly externalLinks: readonly { readonly url: string; readonly title: string; readonly kind: string }[]
+  /** Where a closed task's change went. */
+  readonly delivery?: { readonly repository?: string | null; readonly pullRequest?: string | null } | null
   /** The Area's key, on a search's answer. */
   readonly project?: string
 }
@@ -126,6 +128,12 @@ export class NtasksApi {
       { area: areaId, status: 'open,in_progress,blocked', externalLinks: 'none' },
       workspaceId
     )
+  }
+
+  /** An Area's tasks closed in the last `days` whose change was built, merged or put live. */
+  async shipped({ workspaceId, areaId }: Place, days: number): Promise<readonly ApiTask[]> {
+    const query = { area: areaId, stage: 'built,merged,live', closedDays: String(days), externalLinks: 'none' }
+    return (await this.read<{ tasks: readonly ApiTask[] }>('/api/tasks', query, workspaceId)).tasks
   }
 
   /** Whether anything in the workspace changed after `lastSeq`: the API's cheapest read. */

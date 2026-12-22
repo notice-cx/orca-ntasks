@@ -19,6 +19,7 @@ const area = (areaId: string, name: string, prefix: string): TaskArea => ({
   workspaceName: 'Sample',
   areaId,
   name,
+  key: areaId,
   prefix
 })
 const AREA_IDS: Record<string, string> = { rcp: 'recipes', gdn: 'garden', bkc: 'books' }
@@ -184,12 +185,23 @@ export const decision: TaskDetail = {
 export const startOptions: StartOptions = {
   projects: [
     { key: 'local garden', name: 'garden-planner' },
-    { key: 'local recipes', name: 'recipes' }
+    { key: 'local notes', name: 'notes' },
+    { key: 'local recipes', name: 'recipes' },
+    { key: 'local app', name: 'recipes-app' }
   ],
-  projectKey: 'local recipes',
+  areas: {
+    recipes: { projectKey: 'local recipes', why: 'repository', likely: [] },
+    garden: { projectKey: 'local garden', why: 'name', likely: [] }
+  },
   agents: [
     { id: 'claude', name: 'Claude Code' },
     { id: 'codex', name: 'Codex' }
   ],
   agent: 'claude'
+}
+
+/** Two projects fit the Area as well, so the person says which. */
+export const unclear: StartOptions = {
+  ...startOptions,
+  areas: { recipes: { projectKey: null, why: null, likely: ['local recipes', 'local app'] } }
 }

@@ -1,8 +1,10 @@
 /** Creates a workspace for a task and starts an agent in it. */
 import type { OrcaWorkerApi } from 'orca/worker'
+import { matchProject, type Match, type Project } from './match'
 import { NtasksError } from './ntasks/errors'
 import type { NtasksSource, TaskItem, TaskRef } from './ntasks/source'
-import type { ProjectChoice, StartOptions, StartResult } from './protocol'
+import type { StartOptions, StartResult } from './protocol'
+import { remotesAt } from './repository'
 
 const CHOICES = 'choices'
 const LINKS = 'started'
@@ -25,8 +27,20 @@ const AGENTS = [
 
 interface Choices {
   readonly agent?: string
-  /** The project last used for each Area. */
+  /** The project last chosen for each Area. */
   readonly projects?: Record<string, string>
+}
+
+type Choice = { readonly areaId: string; readonly projectKey: string } | { readonly agent: string }
+
+interface OrcaProject {
+  readonly key: string
+  readonly id: string
+  readonly hostId: string | null
+  readonly name: string
+  /** With where it is, when another project has the same name. */
+  readonly label: string
+  readonly path: string
 }
 
 interface Link {
@@ -53,18 +67,39 @@ const WHY_NOT: Record<Exclude<TaskItem['state'], 'ready'>, string> = {
 
 export class Starter {
   private readonly running = new Map<string, Promise<StartResult>>()
+  private writing: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly orca: Pick<OrcaWorkerApi, 'host' | 'storage'>) {}
 
-  async options(origin: string, ref: TaskRef): Promise<StartOptions> {
+  /** The projects and agents to choose from, and the project each Area's tasks belong to. */
+  async options(source: NtasksSource, origin: string, areaIds: readonly string[]): Promise<StartOptions> {
     const [projects, choices] = await Promise.all([this.projects(), this.choices()])
-    const last = choices.projects?.[areaKey(origin, ref.areaId)]
+    const chosen = (areaId: string) => {
+      const last = choices.projects?.[areaKey(origin, areaId)]
+      return projects.some(({ key }) => key === last) ? (last ?? null) : null
+    }
+    // Only an Area with no project yet needs a look at the projects' repositories.
+    const known = areaIds.every((areaId) => chosen(areaId) !== null) ? [] : await Promise.all(projects.map(withRemotes))
+    const areas: Record<string, Match> = {}
+    for (const areaId of new Set(areaIds)) {
+      const last = chosen(areaId)
+      areas[areaId] =
+        last !== null ? { projectKey: last, why: 'chosen', likely: [] } : await match(source, areaId, known)
+    }
     return {
-      projects: projects.map(({ key, name }) => ({ key, name })),
-      projectKey: projects.some((project) => project.key === last) ? (last ?? null) : null,
+      projects: projects.map(({ key, label }) => ({ key, name: label })),
+      areas,
       agents: AGENTS,
       agent: AGENTS.some((agent) => agent.id === choices.agent) ? (choices.agent ?? 'claude') : 'claude'
     }
+  }
+
+  choose(origin: string, choice: Choice): Promise<void> {
+    return this.save((now) =>
+      'agent' in choice
+        ? { ...now, agent: choice.agent }
+        : { ...now, projects: { ...now.projects, [areaKey(origin, choice.areaId)]: choice.projectKey } }
+    )
   }
 
   /** The workspaces this Orca started tasks in that still exist, by task id. */
@@ -109,11 +144,8 @@ export class Starter {
     // Read again: the panel may have drawn it a minute ago, and another agent may hold it by now.
     const task = await source.get(ref)
     if (task.state !== 'ready') throw new NotReady(WHY_NOT[task.state])
-    const choices = await this.choices()
-    await this.orca.storage.set(CHOICES, {
-      agent,
-      projects: { ...choices.projects, [areaKey(origin, ref.areaId)]: projectKey }
-    })
+    await this.choose(origin, { areaId: ref.areaId, projectKey })
+    await this.choose(origin, { agent })
     const { workspaceName, agentPrompt } = source.startRecipe(task)
     const known = new Set((await this.orca.host.call('workspace.list')).workspaces.map((one) => one.id))
     try {
@@ -161,9 +193,7 @@ export class Starter {
     )
   }
 
-  private async projects(): Promise<
-    readonly (ProjectChoice & { readonly id: string; readonly hostId: string | null })[]
-  > {
+  private async projects(): Promise<readonly OrcaProject[]> {
     const { projects } = await this.orca.host.call('project.list')
     const usable = projects.filter((project) => project.kind === 'git' && project.hidden !== true)
     const names = new Map<string, number>()
@@ -173,13 +203,15 @@ export class Starter {
         key: `${hostId ?? ''} ${id}`,
         id,
         hostId,
+        name,
+        path,
         // Two projects of one name are told apart by where they are.
-        name:
+        label:
           names.get(name) === 1
             ? name
             : `${name} (${hostId === null || hostId === 'local' ? path : hostId.replace(/^[a-z]+:/u, '')})`
       }))
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => a.label.localeCompare(b.label))
   }
 
   private async link(origin: string, ref: TaskRef, workspaceId: string): Promise<void> {
@@ -192,6 +224,16 @@ export class Starter {
     })
   }
 
+  /** One change at a time, so two made together are both kept. */
+  private save(change: (now: Choices) => Choices): Promise<void> {
+    const saved = this.writing.then(async () => {
+      const { agent, projects } = change(await this.choices())
+      await this.orca.storage.set(CHOICES, { ...(agent === undefined ? {} : { agent }), projects: { ...projects } })
+    })
+    this.writing = saved.catch(() => undefined)
+    return saved
+  }
+
   private async choices(): Promise<Choices> {
     return ((await this.orca.storage.get(CHOICES)) as Choices | null) ?? {}
   }
@@ -199,4 +241,21 @@ export class Starter {
   private async links(): Promise<Record<string, Link>> {
     return ((await this.orca.storage.get(LINKS)) as Record<string, Link> | null) ?? {}
   }
+}
+
+/** A project on another computer keeps its Git config there, so only its name can match. */
+const withRemotes = async ({ key, name, path, hostId }: OrcaProject): Promise<Project> => ({
+  key,
+  name,
+  remotes: hostId === null || hostId === 'local' ? await remotesAt(path) : null
+})
+
+async function match(source: NtasksSource, areaId: string, projects: readonly Project[]): Promise<Match> {
+  const area = await source.area(areaId)
+  if (area === null) return { projectKey: null, why: null, likely: [] }
+  const shipped = await source.repositories(area).catch((error: unknown) => {
+    if (error instanceof NtasksError && error.code !== 'signed_out') return null
+    throw error
+  })
+  return matchProject({ name: area.name, key: area.key, shipped }, projects)
 }

@@ -1,6 +1,6 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from './panel'
-import { ADDRESS, board, codex, connected, decision, detail, ok, reading, results, startOptions } from './testing/sample'
+import { ADDRESS, board, codex, connected, decision, detail, ok, reading, results, startOptions, unclear } from './testing/sample'
 
 let panel: TestPanel | undefined
 afterEach(() => {
@@ -40,46 +40,68 @@ test('lists ready tasks by Area, and the ones waiting for the person', async () 
   assert.ok(panel.find({ role: 'button', text: /Order the spring seeds/ }))
 })
 
-test('starts an agent only when Start is pressed, then offers its workspace', async () => {
+test('one press starts the agent in the project that fits, then offers its workspace', async () => {
   panel = await open({
     'start.run': ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: null }),
     'workspace.open': ok(null)
   })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
-  assert.equal(panel.valueOf({ label: 'Project', type: 'Select' }), 'local recipes')
+  assert.equal(panel.find({ type: 'Select' }), null)
   assert.equal(asked('start.run').length, 0)
-  await panel.select({ label: 'Agent' }, 'codex')
-  await panel.press({ text: 'Start Codex' })
-  assert.deepEqual(asked('start.run')[0]?.input, { ref: detail.ref, projectKey: 'local recipes', agent: 'codex' })
+  await panel.press({ text: 'Start Claude Code in recipes' })
+  assert.deepEqual(asked('start.run')[0]?.input, { ref: detail.ref, projectKey: 'local recipes', agent: 'claude' })
   await panel.post('start.ended', {
     taskId: detail.ref.id,
-    answer: ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: 'Orca could not start Codex.' })
+    answer: ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: 'Orca could not start Claude Code.' })
   })
-  assert.ok(panel.find({ text: /could not start Codex/ }))
-  assert.equal(panel.find({ text: 'Start Codex' }), null)
+  assert.ok(panel.find({ text: /could not start Claude Code/ }))
+  assert.equal(panel.find({ text: /^Start Claude Code/ }), null)
   await panel.press({ text: 'Open workspace' })
   assert.deepEqual(asked('workspace.open')[0]?.input, { workspaceId: 'ws-2' })
 })
 
-test('Start waits for a project when the Area has none yet', async () => {
-  panel = await open({ 'start.options': ok({ ...startOptions, projectKey: null }) })
+test('a changed project or agent is kept at once, without a start', async () => {
+  panel = await open({ 'start.choose': ok(null) })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  await panel.press({ text: 'Change' })
+  await panel.select({ label: 'Project for Recipes', type: 'Select' }, 'local app')
+  await panel.select({ label: 'Agent' }, 'codex')
+  assert.deepEqual(asked('start.choose').map(({ input }) => input), [
+    { areaId: 'recipes', projectKey: 'local app' },
+    { agent: 'codex' }
+  ])
+  await panel.press({ text: 'Done' })
+  assert.ok(panel.find({ role: 'button', text: 'Start Codex in recipes-app' }))
+  assert.equal(asked('start.run').length, 0)
+})
+
+test('asks for the project when it cannot tell, once, with the likely ones first', async () => {
+  panel = await open({ 'start.options': ok(unclear), 'start.choose': ok(null) })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
   assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, true)
-  await panel.select({ label: 'Project', type: 'Select' }, 'local garden')
-  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, false)
+  const { options } = panel.find({ label: 'Project for Recipes', type: 'Select' })?.props as {
+    options: { label: string }[]
+  }
+  assert.deepEqual(options.map(({ label }) => label), ['recipes', 'recipes-app', 'garden-planner', 'notes'])
+  await panel.select({ label: 'Project for Recipes', type: 'Select' }, 'local app')
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code in recipes-app' })?.disabled, false)
+  await panel.press({ text: /← Tasks/ })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  assert.ok(panel.find({ role: 'button', text: 'Start Claude Code in recipes-app' }))
+  assert.equal(asked('start.options').length, 1)
 })
 
 test('a start that failed says why, and can be pressed again', async () => {
   panel = await open({ 'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null }) })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
-  await panel.press({ text: 'Start Claude Code' })
-  assert.equal(panel.find({ text: 'Start Claude Code' }), null)
+  await panel.press({ text: 'Start Claude Code in recipes' })
+  assert.equal(panel.find({ text: 'Start Claude Code in recipes' }), null)
   await panel.post('start.ended', {
     taskId: detail.ref.id,
     answer: { ok: false, code: 'refused', message: 'Orca did not create a workspace: no disk space.' }
   })
   assert.ok(panel.find({ text: /no disk space/ }))
-  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, false)
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code in recipes' })?.disabled, false)
 })
 
 test('says why when someone else took the task first', async () => {
@@ -90,13 +112,13 @@ test('says why when someone else took the task first', async () => {
     'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null })
   })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
-  await panel.press({ text: 'Start Claude Code' })
+  await panel.press({ text: 'Start Claude Code in recipes' })
   taken = true
   const message = 'Someone is working on this task now, so no agent was started.'
   await panel.post('start.ended', { taskId: detail.ref.id, answer: { ok: false, code: 'not_ready', message } })
   assert.ok(panel.find({ text: message }))
   assert.ok(panel.find({ text: 'In progress' }))
-  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' }), null)
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code in recipes' }), null)
 })
 
 test('a task waiting for the person is answered in Ntasks, not started', async () => {

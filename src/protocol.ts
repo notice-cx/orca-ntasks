@@ -1,4 +1,5 @@
 /** What the panel asks the worker, and what the worker tells the panel. */
+import type { Match } from './match'
 import type { NtasksErrorCode } from './ntasks/errors'
 import type { Change, TaskDetail, TaskItem, TaskList, TaskRef } from './ntasks/source'
 
@@ -42,9 +43,10 @@ export interface ProjectChoice {
 
 export interface StartOptions {
   readonly projects: readonly ProjectChoice[]
-  /** The project the Area's last task started in, or null. */
-  readonly projectKey: string | null
+  /** The project for each Area asked about, by its id. */
+  readonly areas: Readonly<Record<string, Match>>
   readonly agents: readonly { readonly id: string; readonly name: string }[]
+  /** The agent chosen last. */
   readonly agent: string
 }
 
@@ -79,7 +81,9 @@ declare module 'orca' {
       output: Answer<{ task: TaskDetail; started: { workspaceId: string; workspaceName: string } | null }>
     }
     'task.change': { input: { ref: TaskRef; change: Change }; output: Answer<null> }
-    'start.options': { input: { ref: TaskRef }; output: Answer<StartOptions> }
+    'start.options': { input: { areaIds: readonly string[] }; output: Answer<StartOptions> }
+    /** Keeps a choice for the next start: the project for an Area, or the agent. */
+    'start.choose': { input: { areaId: string; projectKey: string } | { agent: string }; output: Answer<null> }
     'start.run': {
       input: { ref: TaskRef; projectKey: string; agent: string }
       output: Answer<StartResult>

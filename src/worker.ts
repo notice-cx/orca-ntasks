@@ -128,8 +128,17 @@ export default function activate(orca: OrcaWorkerApi): void {
       return null
     })
   )
-  orca.panels.handle('start.options', ({ ref }) =>
-    answer(async () => starter.options((await connected()).origin, ref))
+  orca.panels.handle('start.options', ({ areaIds }) =>
+    answer(async () => {
+      const { origin, tasks } = await connected()
+      return starter.options(tasks, origin, areaIds)
+    })
+  )
+  orca.panels.handle('start.choose', (choice) =>
+    answer(async () => {
+      await starter.choose((await connected()).origin, choice)
+      return null
+    })
   )
   orca.panels.handle('start.run', async (input) => {
     const ended = await answer(async () => {

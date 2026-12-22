@@ -85,3 +85,19 @@ export const Back = ({ onPress, children }: { onPress: () => void; children?: Or
     {children}
   </Box>
 )
+
+interface MainProps {
+  readonly icon: 'play' | 'branch' | 'open-external'
+  readonly onPress: () => unknown
+  readonly disabled?: boolean
+  readonly children?: OrcaNode
+}
+
+/** The one thing to do next, across the whole width. */
+export const Main = ({ icon, onPress, disabled = false, children }: MainProps) => (
+  <Stack align="stretch">
+    <Button variant="solid" tone="accent" icon={icon} onPress={onPress} disabled={disabled}>
+      {children}
+    </Button>
+  </Stack>
+)

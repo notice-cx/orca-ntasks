@@ -7,6 +7,7 @@ import { NtasksError } from './errors'
 import type { ApiArea, ApiBoard, ApiLink, ApiTask, Closing, NtasksApi } from './api'
 import { criteriaOf, openCriteria, type Criterion } from './criteria'
 import { CLIENT_NAME } from './oauth'
+import { repositoryOfPullRequest } from '../repository'
 
 export interface TaskRef {
   readonly workspaceId: string
@@ -19,6 +20,8 @@ export interface TaskArea {
   readonly workspaceName: string
   readonly areaId: string
   readonly name: string
+  /** A short name of letters, digits and dashes. */
+  readonly key: string
   /** What the ids of tasks filed in it start with. */
   readonly prefix: string
 }
@@ -112,6 +115,8 @@ const SEARCH_LIMIT = 50
 const COMMENTS = 5
 const LONG_TEXT = 40_000
 const COMMENT_TEXT = 4_000
+/** How far back to look for finished work: a week, then the most Ntasks lists. */
+const SHIPPED_DAYS = [7, 56]
 
 const cut = (text: string, limit: number) =>
   text.length <= limit ? text : `${text.slice(0, limit)}\n\n… The rest is in Ntasks.`
@@ -122,6 +127,7 @@ export class NtasksSource {
   private places: { areas: readonly TaskArea[]; keys: ReadonlyMap<string, TaskArea> } | null = null
   private boards = new Map<string, ApiBoard>()
   private seen = new Map<string, number>()
+  private readonly shipped = new Map<string, Promise<readonly string[]>>()
   /** The key of each change Ntasks has not answered yet, so sending it again makes it once. */
   private readonly unanswered = new Map<string, string>()
 
@@ -233,6 +239,31 @@ export class NtasksSource {
     this.unanswered.delete(same)
   }
 
+  async area(areaId: string): Promise<TaskArea | null> {
+    return (await this.readPlaces(false)).areas.find((area) => area.areaId === areaId) ?? null
+  }
+
+  /** The repositories an Area's finished work went to, as `owner/name` in lower case. Read once. */
+  repositories(area: TaskArea): Promise<readonly string[]> {
+    const known = this.shipped.get(area.areaId)
+    if (known !== undefined) return known
+    const reading = this.readRepositories(area)
+    this.shipped.set(area.areaId, reading)
+    reading.catch(() => this.shipped.delete(area.areaId))
+    return reading
+  }
+
+  private async readRepositories(area: TaskArea): Promise<readonly string[]> {
+    for (const days of SHIPPED_DAYS) {
+      const found = (await this.api.shipped(area, days)).flatMap(({ delivery }) => {
+        const name = delivery?.repository?.toLowerCase() ?? repositoryOfPullRequest(delivery?.pullRequest ?? '')
+        return name === null ? [] : [name]
+      })
+      if (found.length > 0) return [...new Set(found)]
+    }
+    return []
+  }
+
   /** Reads a task where `ref` says it is, then where its id says: a linked task can be in another Area. */
   private async find(ref: TaskRef) {
     const { areas } = await this.readPlaces(false)
@@ -318,6 +349,7 @@ const placeOf = (workspaceId: string, workspaceName: string, area: ApiArea): Tas
   workspaceName,
   areaId: area.areaId,
   name: area.name,
+  key: area.key,
   prefix: area.prefix
 })
 

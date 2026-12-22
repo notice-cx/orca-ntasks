@@ -1,4 +1,7 @@
 import { afterEach, assert, beforeEach, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Change, TaskRef } from './ntasks/source'
 import type { Answer, Board } from './protocol'
 import { apiTask, FakeNtasks, ORIGIN } from './testing/fake-ntasks'
@@ -16,6 +19,7 @@ const PROJECTS = [
   { id: 'p-2', name: 'garden', kind: 'git', hostId: 'local', path: '/code/garden' },
   { id: 'p-3', name: 'notes', kind: 'folder', hostId: 'local', path: '/notes' }
 ]
+let projects = PROJECTS
 const row = (id: string, name: string) =>
   ({ id, name, projectId: 'p-1', kind: 'worktree', path: `/w/${id}`, branch: null, hostId: 'local' }) as const
 
@@ -25,7 +29,7 @@ const host = (kept: { storage?: Record<string, unknown>; secrets?: Record<string
     secrets: kept.secrets as never,
     results: {
       'secrets.protection': { status: 'os-keyring' },
-      'project.list': { projects: PROJECTS, truncated: false },
+      'project.list': () => ({ projects, truncated: false }),
       'workspace.list': () => ({ workspaces, truncated: false }),
       'workspace.open': { opened: true },
       'statusBar.update': { ok: true },
@@ -36,6 +40,7 @@ const host = (kept: { storage?: Record<string, unknown>; secrets?: Record<string
 beforeEach(async () => {
   ntasks = new FakeNtasks()
   workspaces = []
+  projects = PROJECTS
   create = () => {
     workspaces.push(row('ws-1', 'made'))
     return { workspaceId: 'ws-1', terminalId: 't-1' }
@@ -222,17 +227,53 @@ test('the prompt names the task and repeats none of its text', async () => {
   assert.deepEqual([sent?.agent, sent?.name], ['codex', 'rcp-1-add-a-cook-mode'])
 })
 
-test('offers the same project and agent for the next task of the Area', async () => {
+const optionsFor = async (...areaIds: string[]) => value(await worker.request('start.options', { areaIds }))
+
+test('picks the project of the Area, and keeps what the person chooses through a restart', async () => {
   await connect()
-  const ref = await refOf('rcp-1')
-  const before = value(await worker.request('start.options', { ref }))
-  assert.deepEqual(before.projects.map(({ name }) => name), ['garden', 'recipes'])
-  assert.equal(before.projectKey, null)
-  value(await worker.request('start.run', { ref, projectKey: 'local p-2', agent: 'codex' }))
-  const after = value(await worker.request('start.options', { ref: await refOf('rcp-2') }))
-  assert.deepEqual([after.projectKey, after.agent], ['local p-2', 'codex'])
-  const other = value(await worker.request('start.options', { ref: await refOf('gdn-1') }))
-  assert.equal(other.projectKey, null)
+  const { projects, areas, agent } = await optionsFor('area-recipes', 'area-garden')
+  assert.deepEqual(projects.map(({ name }) => name), ['garden', 'recipes'])
+  assert.deepEqual([areas['area-recipes']?.projectKey, areas['area-recipes']?.why], ['local p-1', 'name'])
+  assert.equal(areas['area-garden']?.projectKey, 'local p-2')
+  assert.equal(agent, 'claude')
+  // Two choices at once, and no start.
+  await Promise.all([
+    worker.request('start.choose', { areaId: 'area-recipes', projectKey: 'local p-2' }),
+    worker.request('start.choose', { agent: 'codex' })
+  ])
+  const { storage, secrets } = worker.host.data()
+  await worker.deactivate()
+  worker = await mountWorker(main, { host: host({ storage, secrets }) })
+  const after = await optionsFor('area-recipes')
+  assert.deepEqual([after.areas['area-recipes']?.projectKey, after.areas['area-recipes']?.why], ['local p-2', 'chosen'])
+  assert.equal(after.agent, 'codex')
+})
+
+test('finds the project by the repository its finished work went to', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'orca-ntasks-'))
+  try {
+    // One project is a clone, and the other a worktree, whose folder only points at the clone's.
+    const config = '[remote "origin"]\n\turl = git@github.com:Green-Thumb/Planner.git\n'
+    await mkdir(join(folder, 'web/.git/worktrees/next'), { recursive: true })
+    await mkdir(join(folder, 'next'))
+    await writeFile(join(folder, 'web/.git/config'), config)
+    await writeFile(join(folder, 'web/.git/worktrees/next/commondir'), '../..\n')
+    await writeFile(join(folder, 'next/.git'), `gitdir: ${join(folder, 'web/.git/worktrees/next')}\n`)
+    ntasks.shipped = [apiTask('gdn-9', 'Sow', { delivery: { pullRequest: 'https://github.com/green-thumb/planner/pull/4' } })]
+    await connect()
+    const at = (name: string) => ({ id: name, name, kind: 'git', hostId: 'local', path: join(folder, name) })
+    projects = [at('web'), ...PROJECTS]
+    const { areas } = await optionsFor('area-garden')
+    assert.deepEqual(areas['area-garden'], { projectKey: 'local web', why: 'repository', likely: [] })
+    projects = [at('web'), at('next'), ...PROJECTS]
+    const both = await optionsFor('area-garden')
+    assert.equal(both.areas['area-garden']?.projectKey, null)
+    assert.deepEqual(both.areas['area-garden']?.likely.slice(0, 2).sort(), ['local next', 'local web'])
+    // Ntasks was asked once for the Area, however often the panel asks.
+    assert.equal(ntasks.requests.filter(({ url }) => url.includes('stage=')).length, 1)
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 })
 
 test('starts a task once, however often it is pressed', async () => {

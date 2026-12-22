@@ -14,8 +14,7 @@ Ntasks is an open-source task list that people and their AI agents share. Agents
 - **Search** finds tasks in every Area you connected.
 - A task shows its state, priority, description, acceptance, links and latest comments, and opens in Ntasks.
 - **Comment**, **Claim** and **Close** change the task from the panel. Claim takes a task so no agent does, and **Release** gives it back. Ntasks shows “Ntasks for Orca” as who did it.
-- **Start** creates a workspace in the project you pick and starts your agent there. The panel remembers the project for each Area.
-
+- **Start** creates a workspace in the Area's project and starts your agent there. The button names both, and **Change** changes either ([how it picks the project](#how-it-picks-the-project)).
 - **The status bar** counts the tasks waiting for you, and shows nothing when none wait.
 
 You answer approvals and choices in Ntasks: the panel links to the task.
@@ -33,6 +32,16 @@ They are the ones Ntasks uses, and a screen reader says each one's name.
 | Green ring | How much of an epic or a checklist is done |
 | Letter on a colour | The Area, by the first letter of its task ids |
 | Claude's or OpenAI's mark, robot, person | Who holds the task or wrote the comment |
+
+### How it picks the project
+
+For each Area, the first of these that gives one answer:
+
+1. The project you last chose for the Area.
+2. The project whose Git remote is the GitHub repository the Area's finished tasks went to. A fork counts when you have no clone of the repository itself.
+3. The project, or its repository, with the same name as the Area. Capitals, spaces and dashes make no difference. A project whose repository is known to be another one does not count.
+
+When none fits, or two fit as well, the panel asks you once for that Area. What you choose is kept from then on, for the agent too, and an update of the plugin keeps it.
 
 ## Install
 
@@ -78,8 +87,8 @@ Orca asks you to approve this access. A plugin with its own worker runs with you
 |---|---|
 | Run its own code | Talks to your Ntasks, and receives the sign-in from your browser on `127.0.0.1` |
 | Its own secrets | Keeps your Ntasks sign-in in Orca's encrypted secrets |
-| Its own storage | Remembers your Ntasks address, the project for each Area, your agent, and which workspace belongs to which task |
-| Read projects and workspaces | Lists the projects you can start a task in, and checks that a started workspace still exists |
+| Its own storage | Remembers your Ntasks address, the project you chose for each Area, your agent, and which workspace belongs to which task |
+| Read projects and workspaces | Lists the projects you can start a task in, reads the remotes in the Git config of those on this computer to find the Area's, and checks that a started workspace still exists |
 | Create workspaces | Creates the workspace when you press Start |
 | Start agents | Starts your agent in that workspace |
 | Open workspaces | Shows the new workspace, and opens it from its task |
@@ -103,7 +112,7 @@ orca plugin check .     # draws every screen with invented tasks
 orca plugin dev load .  # loads the folder into your Orca
 ```
 
-`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, with Google Chrome. Tests and pictures use invented tasks.
+`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/match.ts` decides which project an Area's tasks belong to. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, with Google Chrome. Tests and pictures use invented tasks.
 
 Report a problem in this repository's issues.
 
