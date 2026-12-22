@@ -9,8 +9,9 @@ import { jsonObject, send, type Fetch } from './http'
 
 /** The name the approval page and Ntasks's list of connected agents show. */
 export const CLIENT_NAME = 'Ntasks for Orca'
-/** Reading only. `offline_access` renews the sign-in without the browser; it adds no permission. */
-export const SCOPE = 'tasks:read offline_access'
+/** `offline_access` renews the sign-in without the browser; it adds no permission. */
+const READ = 'tasks:read offline_access'
+const CHANGE = 'tasks:read tasks:write offline_access'
 
 /** The Ntasks HTTP API version that has every route and parameter `api.ts` uses. */
 export const API_VERSION = 59
@@ -20,6 +21,8 @@ export interface Tokens {
   readonly refreshToken: string | null
   /** When the access token stops working, in milliseconds since the Unix epoch. */
   readonly expiresAt: number
+  /** Whether Ntasks said this sign-in may change tasks, or null when it did not say. */
+  readonly canChange: boolean | null
 }
 
 const resourceOf = (origin: string) => `${origin}/api/mcp`
@@ -51,7 +54,10 @@ export async function checkNtasks(fetch: Fetch, origin: string): Promise<void> {
   }
 }
 
-/** Registers the plugin with an Ntasks and returns its client id. The client is public: it has no secret. */
+/**
+ * Registers the plugin with an Ntasks and returns its client id. The client is public: it has no
+ * secret. The scope here is the most it may ever ask for; each sign-in asks for its own.
+ */
 export async function register(fetch: Fetch, origin: string, redirectUri: string): Promise<string> {
   const response = await send(fetch, `${origin}/api/auth/oauth2/register`, {
     method: 'POST',
@@ -62,7 +68,7 @@ export async function register(fetch: Fetch, origin: string, redirectUri: string
       token_endpoint_auth_method: 'none',
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
-      scope: SCOPE
+      scope: CHANGE
     })
   })
   if (response.status === 429)
@@ -83,14 +89,20 @@ export const newAttempt = (): Attempt => ({
   state: randomBytes(32).toString('base64url')
 })
 
-/** The page where the person approves the plugin. */
-export function approvalUrl(origin: string, clientId: string, redirectUri: string, attempt: Attempt): string {
+/** The page where the person approves the plugin: to read tasks, or with `change` to change them too. */
+export function approvalUrl(
+  origin: string,
+  clientId: string,
+  redirectUri: string,
+  attempt: Attempt,
+  change: boolean
+): string {
   const url = new URL('/api/auth/oauth2/authorize', origin)
   url.search = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPE,
+    scope: change ? CHANGE : READ,
     state: attempt.state,
     code_challenge: createHash('sha256').update(attempt.verifier).digest('base64url'),
     code_challenge_method: 'S256',
@@ -118,7 +130,8 @@ async function token(fetch: Fetch, origin: string, form: Record<string, string>,
   return {
     accessToken: body.access_token,
     refreshToken: typeof body.refresh_token === 'string' ? body.refresh_token : null,
-    expiresAt: now + seconds * 1000
+    expiresAt: now + seconds * 1000,
+    canChange: typeof body.scope === 'string' ? body.scope.split(' ').includes('tasks:write') : null
   }
 }
 

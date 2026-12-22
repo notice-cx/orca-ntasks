@@ -1,7 +1,7 @@
 /** One sign-in, from the address a person typed to a saved sign-in. */
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { Connection } from './connection'
+import type { Client, Connection } from './connection'
 import { originOf } from './ntasks/address'
 import { NtasksError } from './ntasks/errors'
 import type { Fetch } from './ntasks/http'
@@ -9,6 +9,17 @@ import { approvalUrl, checkNtasks, exchangeCode, newAttempt, register, type Atte
 import type { SignInOutcome } from './protocol'
 
 const GIVE_UP_MS = 10 * 60_000
+
+/** A sign-in sent to the browser. */
+interface Sent {
+  readonly origin: string
+  readonly client: Client
+  readonly redirectUri: string
+  readonly url: string
+  readonly attempt: Attempt
+  /** Whether it asks to change tasks too. */
+  readonly change: boolean
+}
 
 interface Pending {
   readonly origin: string
@@ -50,7 +61,7 @@ export class SignIn {
   }
 
   /** Prepares a sign-in and returns the page where the person approves it. */
-  async start(typed: string): Promise<string> {
+  async start(typed: string, change: boolean): Promise<string> {
     this.cancel()
     const origin = originOf(typed)
     await checkNtasks(this.fetch, origin)
@@ -63,10 +74,12 @@ export class SignIn {
     })
     try {
       const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`
-      const clientId =
-        (await this.connection.takeClientId(origin)) ?? (await register(this.fetch, origin, redirectUri))
-      const url = approvalUrl(origin, clientId, redirectUri, attempt)
-      this.listen(server, { origin, clientId, redirectUri, url, attempt })
+      const client = (await this.connection.takeClient(origin, change)) ?? {
+        id: await register(this.fetch, origin, redirectUri),
+        readOnly: false
+      }
+      const url = approvalUrl(origin, client.id, redirectUri, attempt, change)
+      this.listen(server, { origin, client, redirectUri, url, attempt, change })
       return url
     } catch (error) {
       server.close()
@@ -91,10 +104,7 @@ export class SignIn {
     this.pending?.end({ state: 'cancelled' })
   }
 
-  private listen(
-    server: Server,
-    sent: { origin: string; clientId: string; redirectUri: string; url: string; attempt: Attempt }
-  ): void {
+  private listen(server: Server, sent: Sent): void {
     let settle!: (outcome: SignInOutcome | NtasksError) => void
     const ended = new Promise<SignInOutcome>((resolve, reject) => {
       settle = (outcome) => (outcome instanceof NtasksError ? reject(outcome) : resolve(outcome))
@@ -133,7 +143,7 @@ export class SignIn {
 
   private async finish(
     answer: URLSearchParams,
-    sent: { origin: string; clientId: string; redirectUri: string; attempt: Attempt },
+    sent: Sent,
     pending: Pending,
     response: ServerResponse
   ): Promise<void> {
@@ -143,18 +153,20 @@ export class SignIn {
         throw new NtasksError(
           'denied',
           answer.get('error') === 'access_denied'
-            ? 'You chose not to connect Ntasks.'
+            ? sent.change
+              ? 'You chose not to let Orca change tasks.'
+              : 'You chose not to connect Ntasks.'
             : 'Ntasks did not approve the sign-in. Connect again.'
         )
       const tokens = await exchangeCode(this.fetch, sent.origin, {
-        clientId: sent.clientId,
+        clientId: sent.client.id,
         redirectUri: sent.redirectUri,
         code,
         verifier: sent.attempt.verifier
       })
       // The person may have cancelled while Ntasks answered.
       if (this.pending !== pending) return page(response, 400, 'This sign-in was cancelled', 'Go back to Orca.')
-      await this.connection.begin(sent.origin, sent.clientId, tokens)
+      await this.connection.begin(sent.origin, sent.client, { ...tokens, canChange: tokens.canChange ?? sent.change })
       page(response, 200, 'Ntasks is connected', 'Go back to Orca to see your tasks.')
       pending.end({ state: 'connected' })
     } catch (error) {

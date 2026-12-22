@@ -13,7 +13,10 @@ Ntasks is an open-source task list that people and their AI agents share. Agents
 - **Started** lists the tasks you started from this Orca, each with its workspace.
 - **Search** finds tasks in every Area you connected.
 - A task shows its description, acceptance, state, links and latest comments, and opens in Ntasks.
+- **Comment**, **Claim** and **Close** change the task from the panel. Claim takes a task so no agent does, and **Release** gives it back. Ntasks shows “Ntasks for Orca” as who did it.
 - **Start** creates a workspace in the project you pick and starts your agent there. The panel remembers the project for each Area.
+
+- **The status bar** counts the tasks waiting for you, and shows nothing when none wait.
 
 You answer approvals and choices in Ntasks: the panel links to the task.
 
@@ -47,9 +50,11 @@ curl -fsSL https://raw.githubusercontent.com/notice-cx/Ntasks/main/install.sh | 
 
 1. Open **Ntasks** in Orca's right sidebar.
 2. Enter the address of your Ntasks and press **Continue**.
-3. Press **Open**. Your browser shows Ntasks's approval page. Choose the Areas Orca may read, and approve.
+3. Press **Open**. Your browser shows Ntasks's approval page. Choose the Areas to share with Orca, and approve.
 
 Your tasks appear in the panel. To change the Areas or disconnect, press the settings icon.
+
+Orca can only read your tasks at first. When you press **Comment**, **Claim** or **Close** on one, the panel offers to let Orca change tasks too, and you approve that in Ntasks. Choose your Areas again there: the new approval replaces the last one. To go back, press the settings icon, then **Only read tasks**.
 
 ## Access
 
@@ -65,7 +70,9 @@ Orca asks you to approve this access. A plugin with its own worker runs with you
 | Start agents | Starts your agent in that workspace |
 | Open workspaces | Shows the new workspace, and opens it from its task |
 
-In Ntasks, the plugin gets permission to read tasks in the Areas you chose, and nothing else. It cannot change a task. It sends requests to your Ntasks only.
+In Ntasks, the plugin gets permission to read tasks in the Areas you chose. It gets permission to change them only if you approve that, and then changes one only when you press a button for it. It can never answer an approval or a choice for you. It sends requests to your Ntasks only.
+
+While it is enabled, the plugin asks your Ntasks every five minutes whether anything changed, to keep the count in the status bar right.
 
 **What the agent is told.** The prompt holds the task's id and link, and asks the agent to claim the task and read it through Ntasks. It holds none of the task's text, because other people and agents may have written that. The agent runs with the settings and permissions you gave it in Orca.
 

@@ -36,7 +36,8 @@ import {
   startNotes,
   type OpenTask
 } from '../state'
-import { priorityName, STATES } from '../words'
+import { priorityName, stateWord } from '../words'
+import { ChangeActions, CommentBox } from './change'
 
 const TONES: Partial<Record<TaskState, 'success' | 'warning' | 'accent'>> = {
   ready: 'success',
@@ -163,15 +164,17 @@ const Section = ({ title, content }: { title: string; content: string }) =>
 
 function Detail({ open, detail }: { open: OpenTask; detail: TaskDetail }) {
   const { parent } = detail
+  const started = open.started !== null && detail.state === 'ready'
   return (
     <Stack gap="md">
       <Row gap="xs" wrap>
-        <Badge tone={TONES[detail.state] ?? 'neutral'}>{STATES[detail.state]}</Badge>
+        <Badge tone={started ? 'accent' : (TONES[detail.state] ?? 'neutral')}>{stateWord(detail.state, started)}</Badge>
         <Text muted size="sm">
           {detail.ref.id}
         </Text>
       </Row>
       <Actions open={open} detail={detail} />
+      <ChangeActions detail={detail} started={started} />
       <KeyValue
         label="Details"
         items={[
@@ -220,22 +223,19 @@ function Detail({ open, detail }: { open: OpenTask; detail: TaskDetail }) {
           ))}
         </Stack>
       )}
-      {detail.comments.length === 0 ? null : (
-        <Stack gap="sm">
-          <Heading level={3}>
-            {detail.commentCount > detail.comments.length ? 'Latest comments' : 'Comments'}
-          </Heading>
-          {detail.comments.map((comment, index) => (
-            <Stack key={comment.id} gap="xs">
-              {index > 0 ? <Separator /> : null}
-              <Text muted size="sm">
-                {comment.author} · <RelativeTime at={comment.at} />
-              </Text>
-              <Markdown content={comment.text} />
-            </Stack>
-          ))}
-        </Stack>
-      )}
+      <Stack gap="sm">
+        <Heading level={3}>{detail.commentCount > detail.comments.length ? 'Latest comments' : 'Comments'}</Heading>
+        <CommentBox detail={detail} />
+        {detail.comments.map((comment, index) => (
+          <Stack key={comment.id} gap="xs">
+            {index > 0 ? <Separator /> : null}
+            <Text muted size="sm">
+              {comment.author} · <RelativeTime at={comment.at} />
+            </Text>
+            <Markdown content={comment.text} />
+          </Stack>
+        ))}
+      </Stack>
     </Stack>
   )
 }

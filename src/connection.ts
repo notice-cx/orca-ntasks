@@ -12,6 +12,16 @@ const CLIENTS = 'clients'
 /** An access token this close to its end is renewed first. */
 const EARLY_MS = 60_000
 
+/** The plugin as an Ntasks registered it. */
+export interface Client {
+  readonly id: string
+  /** Registered by version 0.1.0 to read only: Ntasks refuses it a sign-in that asks for more. */
+  readonly readOnly: boolean
+}
+
+/** By the address of each Ntasks. */
+type Clients = Record<string, string | { readonly id: string; readonly readOnly: boolean }>
+
 interface SignedIn extends Tokens {
   readonly origin: string
   readonly clientId: string
@@ -33,13 +43,18 @@ export class Connection {
 
   constructor(
     private readonly orca: Pick<OrcaWorkerApi, 'secrets' | 'storage' | 'host'>,
-    private readonly fetch: Fetch
+    private readonly fetch: Fetch,
+    /** Told after someone signs in, and after a sign-in is gone. */
+    private readonly changed: () => void = () => undefined
   ) {}
 
   /** The address last connected to, and whether its sign-in ended without the person ending it. */
-  async read(): Promise<{ address: string; state: 'connected' | 'signed_out' | 'not_connected' }> {
+  async read(): Promise<
+    | { address: string; state: 'connected'; canChange: boolean }
+    | { address: string; state: 'signed_out' | 'not_connected' }
+  > {
     const now = await this.current()
-    if (now !== null) return { address: now.origin, state: 'connected' }
+    if (now !== null) return { address: now.origin, state: 'connected', canChange: now.canChange === true }
     const last = (await this.orca.storage.get(ADDRESS)) as { origin?: string; ended?: boolean } | null
     return { address: last?.origin ?? '', state: last?.ended === true ? 'signed_out' : 'not_connected' }
   }
@@ -49,21 +64,25 @@ export class Connection {
   }
 
   /**
-   * The client id this Orca registered at an Ntasks before, taken out until a sign-in with it
-   * works: one that Ntasks has since removed is then registered afresh on the next try.
+   * The client this Orca registered at an Ntasks before, taken out until a sign-in with it works:
+   * one that Ntasks has since removed is then registered afresh on the next try. Null when there is
+   * none that may ask for this sign-in.
    */
-  async takeClientId(origin: string): Promise<string | null> {
-    const { [origin]: clientId, ...others } = await this.clients()
-    if (clientId === undefined) return null
+  async takeClient(origin: string, change: boolean): Promise<Client | null> {
+    const { [origin]: kept, ...others } = await this.clients()
+    if (kept === undefined) return null
     await this.orca.storage.set(CLIENTS, others)
-    return clientId
+    // Version 0.1.0 kept the id alone.
+    const client = typeof kept === 'string' ? { id: kept, readOnly: true } : kept
+    return change && client.readOnly ? null : client
   }
 
-  async begin(origin: string, clientId: string, tokens: Tokens): Promise<void> {
+  async begin(origin: string, client: Client, tokens: Tokens): Promise<void> {
     const before = await this.current()
-    await this.save({ origin, clientId, ...tokens })
+    await this.save({ origin, clientId: client.id, ...tokens })
     await this.orca.storage.set(ADDRESS, { origin, ended: false })
-    await this.orca.storage.set(CLIENTS, { ...(await this.clients()), [origin]: clientId })
+    await this.orca.storage.set(CLIENTS, { ...(await this.clients()), [origin]: { ...client } })
+    this.changed()
     // Signing in again replaces the earlier sign-in, so it must not stay usable at Ntasks.
     if (before?.refreshToken)
       await revoke(this.fetch, before.origin, before.clientId, before.refreshToken).catch(() => false)
@@ -112,7 +131,7 @@ export class Connection {
         if (latest.accessToken !== from.accessToken) return latest
         if (latest.refreshToken === null) throw new NtasksError('signed_out', 'Your sign-in to Ntasks ended.')
         const tokens = await renew(this.fetch, latest.origin, latest.clientId, latest.refreshToken)
-        const next = { ...latest, ...tokens }
+        const next = { ...latest, ...tokens, canChange: tokens.canChange ?? latest.canChange }
         await this.save(next)
         return next
       } catch (error) {
@@ -130,6 +149,7 @@ export class Connection {
     await this.orca.secrets.delete(SECRET)
     this.signedIn = Promise.resolve(null)
     if (last !== null) await this.orca.storage.set(ADDRESS, { origin: last.origin, ended })
+    this.changed()
   }
 
   private async save(next: SignedIn): Promise<void> {
@@ -143,7 +163,7 @@ export class Connection {
     return this.signedIn
   }
 
-  private async clients(): Promise<Record<string, string>> {
-    return ((await this.orca.storage.get(CLIENTS)) as Record<string, string> | null) ?? {}
+  private async clients(): Promise<Clients> {
+    return ((await this.orca.storage.get(CLIENTS)) as Clients | null) ?? {}
   }
 }

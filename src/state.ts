@@ -1,6 +1,7 @@
 /** What the panel shows, and the requests that change it. */
 import { atom, derived, plugin, read, set, shell, update, type PanelContext } from 'orca'
-import type { TaskDetail, TaskItem, TaskRef } from './ntasks/source'
+import type { Resolution } from './ntasks/api'
+import type { Change, TaskDetail, TaskItem, TaskRef } from './ntasks/source'
 import type { Answer, Board, Connection, FailureCode, StartOptions } from './protocol'
 
 export type Tab = 'ready' | 'waiting' | 'started'
@@ -26,7 +27,17 @@ export interface StartForm {
   readonly failure: Failure | null
 }
 
+/** What the person fills in to close a task. */
+export interface CloseForm {
+  readonly resolution: Resolution
+  readonly reason: string
+  /** Evidence by the criterion it proves. */
+  readonly evidence: Readonly<Record<string, string>>
+}
+
 const PATIENCE_MS = 120_000
+/** An agent claims its task soon after it starts. */
+const CLAIM_CHECK_MS = 20_000
 const CHECK_MS = 60_000
 const RETRY_MS = 3_000
 const SEARCH_DELAY_MS = 300
@@ -63,6 +74,15 @@ export const starting = atom<ReadonlySet<string>>(new Set())
 /** What a start that ended left to say, by task id. */
 export const startNotes = atom<Readonly<Record<string, string>>>({})
 export const openFailure = atom<string | null>(null)
+
+/** Comments not sent yet, by task id. */
+export const drafts = atom<Readonly<Record<string, string>>>({})
+export const closeForm = atom<CloseForm | null>(null)
+/** The change Ntasks is making to the open task. */
+export const changing = atom<Change['kind'] | null>(null)
+export const changeFailure = atom<{ readonly kind: Change['kind']; readonly message: string } | null>(null)
+/** Where the person asked to change a task with a sign-in that only reads. */
+export const askingAccess = atom<'actions' | 'comment' | null>(null)
 
 /** The Area picked, or all of them when it is not one of this Ntasks's. */
 export const pickedArea = derived(() => {
@@ -104,12 +124,15 @@ export async function readConnection(): Promise<void> {
   if (value.state === 'signing_in') void waitForApproval()
 }
 
-export async function connect(): Promise<void> {
+/** With `change`, asks Ntasks to let Orca change tasks too. */
+export async function connect(change: boolean): Promise<void> {
   if (read(connecting)) return
+  const now = read(connection)
+  if (now?.state === 'signed_out' && now.address !== read(address)) set(openRef, null)
   set(connecting, true)
   set(connectFailure, null)
   set(notRevoked, false)
-  const answer = await ask(plugin.request('signIn.start', { address: read(address) }))
+  const answer = await ask(plugin.request('signIn.start', { address: read(address), change }))
   set(connecting, false)
   if (!answer.ok) return set(connectFailure, answer)
   await readConnection()
@@ -134,8 +157,11 @@ async function waitForApproval(): Promise<void> {
   }
   await readConnection()
   if (read(connection)?.state !== 'connected') return
+  // Back to the task the person was on: they may have signed in again only to change it.
+  const ref = read(openRef)
   clearTasks()
   set(showConnection, false)
+  if (ref !== null) await openTask(ref, '')
   await refresh()
 }
 
@@ -167,14 +193,20 @@ function clearTasks(): void {
   set(task, null)
   set(openRef, null)
   set(form, null)
+  clearChanges()
+}
+
+function clearChanges(): void {
+  set(closeForm, null)
+  set(changeFailure, null)
+  set(askingAccess, null)
 }
 
 export async function refresh(onlyChanges = false): Promise<void> {
   if (read(refreshing) || read(connection)?.state !== 'connected') return
   set(refreshing, true)
-  const answer = await ask(
-    plugin.request('tasks.list', { onlyChanges: onlyChanges && read(board) !== null }, { timeoutMs: PATIENCE_MS })
-  )
+  const have = onlyChanges ? (read(board)?.revision ?? null) : null
+  const answer = await ask(plugin.request('tasks.list', { have }, { timeoutMs: PATIENCE_MS }))
   set(refreshing, false)
   if (!answer.ok) return set(boardFailure, await keep(answer))
   set(boardFailure, null)
@@ -204,6 +236,7 @@ export async function search(): Promise<void> {
 export async function openTask(ref: TaskRef, title: string): Promise<void> {
   set(form, null)
   set(openFailure, null)
+  clearChanges()
   set(openRef, ref)
   set(task, { ref, title, detail: null, started: null, failure: null })
   await readTask(ref)
@@ -218,13 +251,46 @@ export async function readTask(ref: TaskRef): Promise<void> {
       ? { ...now, title: answer.value.task.title, detail: answer.value.task, started: answer.value.started, failure }
       : { ...now, failure }
   })
-  if (answer.ok && answer.value.task.state === 'ready' && answer.value.started === null) await readForm(ref)
+  if (!answer.ok || answer.value.task.state !== 'ready' || answer.value.started !== null) {
+    if (answer.ok && read(task)?.ref.id === ref.id) set(form, null)
+  } else if (read(form) === null) await readForm(ref)
+}
+
+/** Makes one change to the open task, then shows the task as Ntasks has it, whatever the answer. */
+export async function change(asked: Change): Promise<void> {
+  const open = read(task)
+  if (open === null || read(changing) !== null) return
+  const { ref } = open
+  set(changing, asked.kind)
+  set(changeFailure, null)
+  const answer = await ask(plugin.request('task.change', { ref, change: asked }))
+  const here = () => read(task)?.ref.id === ref.id
+  if (answer.ok) {
+    // Only what was sent: the person may have typed on.
+    if (asked.kind === 'comment')
+      update(drafts, (now) => ({ ...now, [ref.id]: now[ref.id]?.trim() === asked.text ? '' : (now[ref.id] ?? '') }))
+    if (asked.kind === 'close' && here()) set(closeForm, null)
+  } else {
+    const failure = await keep(answer)
+    if (here()) set(changeFailure, { kind: asked.kind, message: failure.message })
+  }
+  if (here() && read(connection)?.state === 'connected') await readTask(ref)
+  set(changing, null)
+}
+
+/** Runs `work` when Orca may change tasks, and otherwise shows how to let it. */
+export function whenAllowed(at: 'actions' | 'comment', work: () => void): void {
+  const now = read(connection)
+  if (now?.state === 'connected' && now.canChange) return work()
+  set(connectFailure, null)
+  set(askingAccess, at)
 }
 
 export function closeTask(): void {
   set(task, null)
   set(openRef, null)
   set(form, null)
+  clearChanges()
   void refresh(true)
 }
 
@@ -255,6 +321,7 @@ export async function start(ref: TaskRef): Promise<void> {
   }
 }
 
+let claimTimer: ReturnType<typeof setTimeout> | undefined
 async function startEnded(
   taskId: string,
   answer: Answer<{ workspaceId: string; workspaceName: string; agentProblem: string | null }>
@@ -267,6 +334,10 @@ async function startEnded(
     if (open?.ref.id === taskId) {
       set(form, null)
       set(task, { ...open, started })
+      clearTimeout(claimTimer)
+      claimTimer = setTimeout(() => {
+        if (read(task)?.ref.id === taskId) void readTask(open.ref)
+      }, CLAIM_CHECK_MS)
     }
   } else if (open?.ref.id === taskId) {
     const failure = await keep(answer)
@@ -293,10 +364,14 @@ export function setup(ctx: PanelContext): void {
   waiting = false
   ctx.subscriptions.push(plugin.on('start.ended', ({ taskId, answer }) => void startEnded(taskId, answer)))
   const timer = setInterval(() => {
-    if (read(ctx.visible) && read(task) === null) void refresh(true)
+    if (!read(ctx.visible)) return
+    const open = read(task)
+    if (open === null) void refresh(true)
+    else if (open.detail !== null && read(changing) === null) void readTask(open.ref)
   }, CHECK_MS)
   ctx.subscriptions.push({ dispose: () => clearInterval(timer) })
   ctx.subscriptions.push({ dispose: () => clearTimeout(searchTimer) })
+  ctx.subscriptions.push({ dispose: () => clearTimeout(claimTimer) })
   void readConnection().then(() => {
     const ref = read(openRef)
     if (read(connection)?.state === 'connected' && ref !== null) void openTask(ref, '')

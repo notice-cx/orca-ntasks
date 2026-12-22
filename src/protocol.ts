@@ -1,6 +1,6 @@
 /** What the panel asks the worker, and what the worker tells the panel. */
 import type { NtasksErrorCode } from './ntasks/errors'
-import type { TaskDetail, TaskItem, TaskList, TaskRef } from './ntasks/source'
+import type { Change, TaskDetail, TaskItem, TaskList, TaskRef } from './ntasks/source'
 
 export type FailureCode =
   | NtasksErrorCode
@@ -22,7 +22,7 @@ export type Connection =
   | { readonly state: 'not_connected'; readonly address: string }
   | { readonly state: 'signing_in'; readonly address: string; readonly url: string }
   | { readonly state: 'signed_out'; readonly address: string }
-  | { readonly state: 'connected'; readonly address: string }
+  | { readonly state: 'connected'; readonly address: string; readonly canChange: boolean }
   | { readonly state: 'orca_too_old' }
 
 export type SignInOutcome = { readonly state: 'pending' } | { readonly state: 'connected' | 'cancelled' }
@@ -58,24 +58,27 @@ export interface StartResult {
 export interface Board extends TaskList {
   readonly started: readonly StartedTask[]
   readonly readAt: number
+  readonly revision: number
 }
 
 declare module 'orca' {
   interface PluginRequests {
     'connection.read': { input: Record<string, never>; output: Answer<Connection> }
-    'signIn.start': { input: { address: string }; output: Answer<{ url: string }> }
+    /** With `change`, asks to change tasks as well as read them. */
+    'signIn.start': { input: { address: string; change: boolean }; output: Answer<{ url: string }> }
     /** Answers when the sign-in ends, or `pending` before Orca would give up on the request. */
     'signIn.wait': { input: Record<string, never>; output: Answer<SignInOutcome> }
     'signIn.cancel': { input: Record<string, never>; output: Answer<null> }
     /** `revoked` is false when Ntasks could not be told; the sign-in is gone from Orca either way. */
     'connection.end': { input: Record<string, never>; output: Answer<{ revoked: boolean }> }
-    /** With `onlyChanges`, null when nothing changed since the last read. */
-    'tasks.list': { input: { onlyChanges: boolean }; output: Answer<Board | null> }
+    /** With `have`, the revision the panel shows: null when it is still the newest. */
+    'tasks.list': { input: { have: number | null }; output: Answer<Board | null> }
     'tasks.search': { input: { words: string }; output: Answer<{ tasks: readonly TaskItem[]; total: number }> }
     'tasks.get': {
       input: { ref: TaskRef }
       output: Answer<{ task: TaskDetail; started: { workspaceId: string; workspaceName: string } | null }>
     }
+    'task.change': { input: { ref: TaskRef; change: Change }; output: Answer<null> }
     'start.options': { input: { ref: TaskRef }; output: Answer<StartOptions> }
     'start.run': {
       input: { ref: TaskRef; projectKey: string; agent: string }

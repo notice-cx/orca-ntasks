@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "ntasks",
   "name": "Ntasks",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See the tasks you share with your AI agents in Orca's sidebar, and start an agent on one with a press. Works with your own Ntasks, the open-source task list for people and AI agents.",
   "author": {
     "name": "Notice",
@@ -60,6 +60,13 @@
         },
         "entry": "src/panel.tsx",
         "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "waiting",
+        "icon": "bell",
+        "tooltip": "Tasks waiting for you in Ntasks"
       }
     ]
   },

@@ -1,11 +1,12 @@
 import 'orca'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { Boards, keepChecking, WaitingCount } from './board'
 import { Connection } from './connection'
 import { NtasksApi } from './ntasks/api'
 import { NtasksError } from './ntasks/errors'
 import type { Fetch } from './ntasks/http'
 import { NtasksSource, type TaskList } from './ntasks/source'
-import type { Answer, Board, StartedTask } from './protocol'
+import type { Answer, StartedTask } from './protocol'
 import { SignIn } from './sign-in'
 import { NotReady, Starter } from './starter'
 
@@ -19,10 +20,16 @@ export const deactivate = (): void => stop()
 
 export default function activate(orca: OrcaWorkerApi): void {
   const fetch: Fetch = (url, init) => globalThis.fetch(url, init)
-  const connection = new Connection(orca, fetch)
+  const waiting = new WaitingCount(orca)
+  const boards = new Boards((list) => waiting.show(list.tasks.filter((task) => task.state === 'waiting').length))
+  const connection = new Connection(orca, fetch, () => {
+    // Another person, other Areas or nobody: nothing read before holds.
+    source = null
+    boards.forget()
+    void count()
+  })
   const signIn = new SignIn(connection, fetch)
   const starter = new Starter(orca)
-  stop = () => signIn.cancel()
   let source: { origin: string; tasks: NtasksSource } | null = null
 
   async function connected(): Promise<{ origin: string; tasks: NtasksSource }> {
@@ -51,14 +58,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  async function withStarted(origin: string, list: TaskList): Promise<Board> {
+  /** Keeps the count when Ntasks cannot be reached, and takes it away when nobody is signed in. */
+  async function count(): Promise<void> {
+    try {
+      if ((await connection.session()) === null) return waiting.show(0)
+      await boards.get((await connected()).tasks, false)
+    } catch (error) {
+      if (!(error instanceof NtasksError)) orca.log(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  async function startedIn(origin: string, list: TaskList): Promise<StartedTask[]> {
     const links = await starter.started(origin)
     const areas = new Map(list.areas.map((area) => [area.areaId, area.name]))
-    const started: StartedTask[] = list.tasks.flatMap((task) => {
+    return list.tasks.flatMap((task) => {
       const link = links.get(task.ref.id)
       return link === undefined ? [] : [{ task, areaName: areas.get(task.ref.areaId) ?? '', ...link }]
     })
-    return { ...list, started, readAt: Date.now() }
   }
 
   orca.panels.handle('connection.read', () =>
@@ -68,7 +84,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return open === null ? connection.read() : { state: 'signing_in' as const, ...open }
     })
   )
-  orca.panels.handle('signIn.start', ({ address }) =>
+  orca.panels.handle('signIn.start', ({ address, change }) =>
     answer(async () => {
       if (!(await connection.canKeepSecrets()))
         return Promise.reject(
@@ -77,7 +93,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             'Orca has no safe place to keep a sign-in on this computer. Turn on its keychain or keyring, then connect again.'
           )
         )
-      return { url: await signIn.start(address) }
+      return { url: await signIn.start(address, change) }
     })
   )
   orca.panels.handle('signIn.wait', () => answer(() => signIn.wait(WAIT_MS)))
@@ -88,16 +104,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
   orca.panels.handle('connection.end', () =>
-    answer(async () => {
-      source = null
-      return { revoked: await connection.end() }
-    })
+    answer(async () => ({ revoked: await connection.end() }))
   )
-  orca.panels.handle('tasks.list', ({ onlyChanges }) =>
+  orca.panels.handle('tasks.list', ({ have }) =>
     answer(async () => {
       const { origin, tasks } = await connected()
-      const list = onlyChanges ? await tasks.listIfChanged() : await tasks.list()
-      return list === null ? null : withStarted(origin, list)
+      const { list, ...read } = await boards.get(tasks, have === null)
+      return read.revision === have ? null : { ...list, ...read, started: await startedIn(origin, list) }
     })
   )
   orca.panels.handle('tasks.search', ({ words }) =>
@@ -108,6 +121,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const { origin, tasks } = await connected()
       const [task, started] = await Promise.all([tasks.get(ref), starter.started(origin)])
       return { task, started: started.get(ref.id) ?? null }
+    })
+  )
+  orca.panels.handle('task.change', ({ ref, change }) =>
+    answer(async () => {
+      await (await connected()).tasks.change(ref, change)
+      return null
     })
   )
   orca.panels.handle('start.options', ({ ref }) =>
@@ -127,6 +146,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       return null
     })
   )
+  const stopChecking = keepChecking(() => void count())
+  stop = () => {
+    stopChecking()
+    signIn.cancel()
+  }
 }
 
 class NotConnected extends Error {}

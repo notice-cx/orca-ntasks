@@ -1,6 +1,6 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from './panel'
-import { ADDRESS, board, connected, decision, detail, ok, startOptions } from './testing/sample'
+import { ADDRESS, board, connected, decision, detail, ok, reading, startOptions } from './testing/sample'
 
 let panel: TestPanel | undefined
 afterEach(() => {
@@ -123,7 +123,7 @@ test('connects in two presses, the second of which opens the browser', async () 
   })
   await panel.type({ label: 'Ntasks address', type: 'Input' }, 'ntasks.example.com')
   await panel.press({ text: 'Continue' })
-  assert.deepEqual(asked('signIn.start')[0]?.input, { address: 'ntasks.example.com' })
+  assert.deepEqual(asked('signIn.start')[0]?.input, { address: 'ntasks.example.com', change: false })
   await panel.press({ text: 'Open ntasks.example.com' })
   assert.deepEqual(panel.host.callsOf('shell.openExternal'), [{ url: `${ADDRESS}/approve` }])
 })
@@ -163,4 +163,80 @@ test('keeps the last tasks on screen when Ntasks stops answering', async () => {
   await panel.press({ label: 'Refresh' })
   assert.ok(panel.find({ text: /did not answer/ }))
   assert.ok(panel.find({ role: 'button', text: /Shrink the recipe card images/ }))
+})
+
+test('a started task says it is not claimed yet, and leaves the ready list', async () => {
+  const [ready] = board.tasks
+  assert.ok(ready)
+  const started = { workspaceId: 'ws-2', workspaceName: 'rcp-a1b2' }
+  panel = await open({
+    'tasks.list': ok({ ...board, started: [{ task: ready, areaName: 'Recipes', ...started }] }),
+    'tasks.get': ok({ task: detail, started })
+  })
+  assert.equal(panel.find({ role: 'button', text: /Shrink the recipe card images/ }), null)
+  await panel.select({ type: 'Tabs' }, 'started')
+  assert.ok(panel.find({ role: 'button', text: /Started, not claimed yet · rcp-a1b2/ }))
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  assert.ok(panel.find({ text: 'Started, not claimed yet' }))
+  assert.equal(panel.find({ text: 'Ready to start' }), null)
+  assert.equal(panel.find({ text: 'Claim' }), null)
+})
+
+test('asks for the access to change tasks only when the person wants to change one', async () => {
+  panel = await open({ 'connection.read': reading, 'signIn.start': { ok: false, code: 'offline', message: 'No answer.' } })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  assert.equal(panel.find({ text: 'Continue' }), null)
+  await panel.press({ text: 'Claim' })
+  assert.equal(asked('task.change').length, 0)
+  await panel.press({ text: 'Continue' })
+  assert.deepEqual(asked('signIn.start')[0]?.input, { address: ADDRESS, change: true })
+  assert.ok(panel.find({ text: 'No answer.' }))
+})
+
+test('closing as done waits for evidence for each point, and closing otherwise does not', async () => {
+  panel = await open({ 'task.change': ok(null) })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  await panel.press({ text: 'Close…' })
+  await panel.type({ label: 'What was done', type: 'Textarea' }, 'Card-sized photos.')
+  assert.equal(panel.find({ role: 'button', text: 'Close task' })?.disabled, true)
+  const [fast = '', full = ''] = detail.criteria
+  await panel.type({ label: fast, type: 'Textarea' }, '0.7 s on a phone.')
+  await panel.type({ label: full, type: 'Textarea' }, 'Looked at ten.')
+  await panel.press({ text: 'Close task' })
+  assert.deepEqual((asked('task.change')[0]?.input as { change: unknown }).change, {
+    kind: 'close',
+    resolution: 'done',
+    reason: 'Card-sized photos.',
+    checks: [
+      { criterion: fast, evidence: '0.7 s on a phone.' },
+      { criterion: full, evidence: 'Looked at ten.' }
+    ]
+  })
+  await panel.press({ text: 'Close…' })
+  await panel.select({ label: 'Close as' }, 'wont-do')
+  await panel.type({ label: 'Why', type: 'Textarea' }, 'The cards are going away.')
+  assert.equal(panel.find({ role: 'button', text: 'Close task' })?.disabled, false)
+})
+
+test('a refused change says why, shows the task as it is now and keeps the comment', async () => {
+  let taken = false
+  panel = await open({
+    'tasks.get': () =>
+      ok({
+        task: taken ? { ...detail, state: 'in_progress', assignee: 'codex', can: [] } : detail,
+        started: null
+      }) as never,
+    'task.change': () => {
+      taken = true
+      return { ok: false, code: 'refused', message: 'rcp-a1b2 is held by agent:codex.' } as never
+    }
+  })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  await panel.type({ label: 'Add a comment', type: 'Textarea' }, 'Half done.')
+  await panel.press({ text: 'Claim' })
+  assert.ok(panel.find({ text: 'rcp-a1b2 is held by agent:codex.' }))
+  assert.ok(panel.find({ text: 'In progress' }))
+  assert.equal(panel.find({ text: 'Claim' }), null)
+  await panel.press({ text: 'Comment' })
+  assert.equal(panel.valueOf({ label: 'Add a comment', type: 'Textarea' }), 'Half done.')
 })

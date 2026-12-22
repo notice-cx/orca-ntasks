@@ -14,6 +14,13 @@ export const STATES: Record<TaskState, string> = {
   closed: 'Closed'
 }
 
+/**
+ * Where a task stands. One started from this Orca stays ready in Ntasks until its agent claims it,
+ * and must not look like one still to start.
+ */
+export const stateWord = (state: TaskState, started: boolean): string =>
+  started && state === 'ready' ? 'Started, not claimed yet' : STATES[state]
+
 export const ASKS: Record<Ask, string> = {
   approve: 'Needs your approval',
   choose: 'Needs your choice',

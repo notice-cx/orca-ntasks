@@ -34,7 +34,7 @@ function Failure() {
 
 function AddressForm({ again }: { again: boolean }) {
   const busy = read(connecting)
-  const submit = () => void connect()
+  const submit = () => void connect(false)
   return (
     <Stack gap="sm">
       <Field label="Ntasks address" required>
@@ -62,7 +62,7 @@ function SigningIn({ to }: { to: string }) {
     <Stack gap="md">
       <Heading>Approve in your browser</Heading>
       <Text>
-        Ntasks asks which Areas Orca may read. Choose them and approve, then come back here.
+        Ntasks asks which Areas to share with Orca. Choose them and approve, then come back here.
       </Text>
       <Row gap="xs" wrap>
         <Button variant="solid" icon="open-external" onPress={() => openApproval()}>
@@ -87,11 +87,18 @@ export function ConnectView({ now }: { now: Exclude<Connection, { state: 'orca_t
           </Button>
         </Row>
         <Heading>Connected to {host(now.address)}</Heading>
-        <Text>Orca reads the tasks in the Areas you chose. Sign in again to change them.</Text>
+        <Text>
+          {now.canChange
+            ? 'Orca can read and change the tasks in the Areas you chose.'
+            : 'Orca can read the tasks in the Areas you chose. To comment on, claim or close them here, let it change tasks too.'}
+        </Text>
         <Failure />
         <Row gap="xs" wrap>
-          <Button variant="outline" onPress={() => void connect()} disabled={read(connecting)}>
+          <Button variant="outline" onPress={() => void connect(now.canChange)} disabled={read(connecting)}>
             Change Areas
+          </Button>
+          <Button variant="outline" onPress={() => void connect(!now.canChange)} disabled={read(connecting)}>
+            {now.canChange ? 'Only read tasks' : 'Let Orca change tasks'}
           </Button>
           <Button variant="outline" tone="danger" onPress={() => void disconnect()}>
             Disconnect

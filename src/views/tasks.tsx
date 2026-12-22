@@ -42,7 +42,7 @@ import {
   words,
   type Tab as TabName
 } from '../state'
-import { rowNote } from '../words'
+import { rowNote, stateWord } from '../words'
 
 const EMPTY = {
   ready: { title: 'Nothing is ready to start', description: 'Tasks appear here when nothing holds them up.' },
@@ -87,6 +87,12 @@ function AreaGroup({ name, id, tasks, list }: { name: string; id: string; tasks:
   )
 }
 
+/** The tasks of a tab. One already started here is under Started, not to be started again. */
+function listed(now: Board, name: 'ready' | 'waiting'): TaskItem[] {
+  const started = new Set(now.started.map(({ task }) => task.ref.id))
+  return now.tasks.filter((item) => item.state === name && !(name === 'ready' && started.has(item.ref.id)))
+}
+
 function TabContent({ now, name }: { now: Board; name: TabName }) {
   const picked = read(pickedArea)
   const areas = now.areas.filter((one) => picked === ALL_AREAS || one.areaId === picked)
@@ -99,7 +105,7 @@ function TabContent({ now, name }: { now: Board; name: TabName }) {
           <ListItem
             key={task.ref.id}
             title={task.title}
-            description={`${task.ref.id} · ${workspaceName}`}
+            description={`${stateWord(task.state, true)} · ${task.ref.id} · ${workspaceName}`}
             onPress={pressRow(task)}
           />
         ))}
@@ -109,7 +115,7 @@ function TabContent({ now, name }: { now: Board; name: TabName }) {
   const groups = areas
     .map((one) => ({
       ...one,
-      tasks: now.tasks.filter((item) => item.ref.areaId === one.areaId && item.state === name)
+      tasks: listed(now, name).filter((item) => item.ref.areaId === one.areaId)
     }))
     .filter((one) => one.tasks.length > 0)
   if (groups.length === 0) return <EmptyState icon="check" {...EMPTY[name]} />
@@ -185,7 +191,9 @@ export function TasksView() {
   const searching = read(words).trim() !== ''
   const picked = read(pickedArea)
   const count = (state: 'ready' | 'waiting') =>
-    now?.tasks.filter((item) => item.state === state && (picked === ALL_AREAS || item.ref.areaId === picked)).length
+    now === null
+      ? undefined
+      : listed(now, state).filter((item) => picked === ALL_AREAS || item.ref.areaId === picked).length
   const started = now?.started.filter(({ task }) => picked === ALL_AREAS || task.ref.areaId === picked).length
   const label = (name: string, number: number | undefined) => (number ? `${name} ${number}` : name)
   const tabs: { value: TabName; label: string }[] = [

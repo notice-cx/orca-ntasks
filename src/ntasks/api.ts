@@ -1,4 +1,4 @@
-/** The Ntasks HTTP API, as far as the plugin reads it. https://ntasks.notice.cx/docs/api */
+/** The Ntasks HTTP API, as far as the plugin uses it. https://ntasks.notice.cx/docs/api */
 import { NtasksError } from './errors'
 import { jsonObject, send, type Fetch } from './http'
 
@@ -68,6 +68,23 @@ export interface Session {
   ended(): Promise<void>
 }
 
+/** Where a task is: the workspace and Area a write names. */
+export interface Place {
+  readonly workspaceId: string
+  readonly areaId: string
+}
+
+export type Resolution = 'done' | 'wont-do' | 'no-longer-needed'
+
+export interface Closing {
+  readonly resolution: Resolution
+  readonly reason: string
+  /** Evidence for each unchecked criterion, in the task's order. Only a task closed as done has any. */
+  readonly checks: readonly { readonly criterion: string; readonly evidence: string }[]
+}
+
+const taskPath = (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`
+
 export class NtasksApi {
   constructor(
     private readonly session: Session,
@@ -114,15 +131,60 @@ export class NtasksApi {
     areaId: string,
     taskId: string
   ): Promise<{ task: ApiTask; comments: readonly ApiComment[]; parent: { id: string; title: string } | null }> {
-    return this.read(`/api/tasks/${encodeURIComponent(taskId)}`, { area: areaId }, workspaceId)
+    return this.read(taskPath(taskId), { area: areaId }, workspaceId)
   }
 
-  private async read<T>(path: string, query: Record<string, string> = {}, workspaceId?: string): Promise<T> {
+  /** `key` names the write, so one sent again after no answer is made once. */
+  async comment(place: Place, taskId: string, text: string, key: string): Promise<void> {
+    await this.write(place, 'POST', `${taskPath(taskId)}/comments`, { text }, key)
+  }
+
+  /** Takes a task for the plugin, which Ntasks then shows as its holder. */
+  async claim(place: Place, taskId: string, key: string): Promise<void> {
+    await this.write(place, 'PATCH', taskPath(taskId), { claim: true }, key)
+  }
+
+  /** Gives back a task the plugin holds. */
+  async release(place: Place, taskId: string, key: string): Promise<void> {
+    await this.write(place, 'PATCH', taskPath(taskId), { status: 'open', assignee: '' }, key)
+  }
+
+  async close(place: Place, taskId: string, closing: Closing, key: string): Promise<void> {
+    const { resolution, reason, checks } = closing
+    const proof = resolution === 'done' && checks.length > 0 ? { checks } : {}
+    await this.write(place, 'POST', `${taskPath(taskId)}/close`, { resolution, reason, ...proof }, key)
+  }
+
+  private read<T>(path: string, query: Record<string, string> = {}, workspaceId?: string): Promise<T> {
     const url = new URL(path, this.origin)
     url.search = new URLSearchParams(query).toString()
+    return this.request(url, workspaceId)
+  }
+
+  private write(
+    { workspaceId, areaId }: Place,
+    method: 'POST' | 'PATCH',
+    path: string,
+    body: Record<string, unknown>,
+    key: string
+  ): Promise<unknown> {
+    return this.request(new URL(path, this.origin), workspaceId, {
+      method,
+      headers: { 'content-type': 'application/json', 'idempotency-key': key },
+      body: JSON.stringify({ areaId, ...body })
+    })
+  }
+
+  private async request<T>(
+    url: URL,
+    workspaceId?: string,
+    init: { method?: string; headers?: Record<string, string>; body?: string } = {}
+  ): Promise<T> {
     const ask = async (renewed: boolean) =>
       send(this.fetch, url.href, {
+        ...init,
         headers: {
+          ...init.headers,
           accept: 'application/json',
           authorization: `Bearer ${await this.session.accessToken(renewed)}`,
           ...(workspaceId === undefined ? {} : { 'x-ntasks-workspace': workspaceId })

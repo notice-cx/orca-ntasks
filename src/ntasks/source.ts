@@ -2,8 +2,11 @@
  * Ntasks as a list of tasks to pick from: list, get, and what starting one needs. It knows nothing
  * of Orca or the panel, so Orca's Tasks page can use it when plugins can add a source there.
  */
+import { randomUUID } from 'node:crypto'
 import { NtasksError } from './errors'
-import type { ApiArea, ApiLink, ApiTask, NtasksApi } from './api'
+import type { ApiArea, ApiLink, ApiTask, Closing, NtasksApi } from './api'
+import { openCriteria } from './criteria'
+import { CLIENT_NAME } from './oauth'
 
 export interface TaskRef {
   readonly workspaceId: string
@@ -38,7 +41,19 @@ export interface TaskItem {
   readonly assignee: string | null
 }
 
+/** What the person can do to a task besides commenting on it. */
+export type Action = 'claim' | 'release' | 'close'
+
+export type Change =
+  | { readonly kind: 'comment'; readonly text: string }
+  | { readonly kind: 'claim' }
+  | { readonly kind: 'release' }
+  | ({ readonly kind: 'close' } & Closing)
+
 export interface TaskDetail extends TaskItem {
+  readonly can: readonly Action[]
+  /** The points of the acceptance not ticked yet, which closing as done needs evidence for. */
+  readonly criteria: readonly string[]
   readonly areaName: string
   readonly url: string
   readonly description: string
@@ -86,6 +101,8 @@ export class NtasksSource {
   private places: { areas: readonly TaskArea[]; keys: ReadonlyMap<string, TaskArea> } | null = null
   private boards = new Map<string, readonly ApiTask[]>()
   private seen = new Map<string, number>()
+  /** The key of each change Ntasks has not answered yet, so sending it again makes it once. */
+  private readonly unanswered = new Map<string, string>()
 
   constructor(private readonly api: NtasksApi) {}
 
@@ -146,6 +163,8 @@ export class NtasksSource {
     return {
       ...itemOf(area, task),
       areaName: area.name,
+      can: actionsOn(task),
+      criteria: openCriteria(task.acceptance),
       url: `${this.api.origin}/${encodeURIComponent(task.id)}`,
       description: cut(task.description, LONG_TEXT),
       acceptance: cut(task.acceptance, LONG_TEXT),
@@ -173,6 +192,23 @@ export class NtasksSource {
         })),
       commentCount: comments.length
     }
+  }
+
+  async change(ref: TaskRef, change: Change): Promise<void> {
+    const same = JSON.stringify([ref, change])
+    const key = this.unanswered.get(same) ?? randomUUID()
+    this.unanswered.set(same, key)
+    try {
+      if (change.kind === 'comment') await this.api.comment(ref, ref.id, change.text, key)
+      else if (change.kind === 'claim') await this.api.claim(ref, ref.id, key)
+      else if (change.kind === 'release') await this.api.release(ref, ref.id, key)
+      else await this.api.close(ref, ref.id, change, key)
+    } catch (error) {
+      if (error instanceof NtasksError && error.code === 'offline') throw error
+      this.unanswered.delete(same)
+      throw error
+    }
+    this.unanswered.delete(same)
   }
 
   /** Reads a task where `ref` says it is, then where its id says: a linked task can be in another Area. */
@@ -260,6 +296,14 @@ function stateOf(task: ApiTask): TaskState {
   if (task.status === 'blocked' || !task.ready) return 'blocked'
   // Agents take an epic's tasks, not the epic, and a held task belongs to its holder.
   return task.issueType === 'epic' || isGate(task) || task.assignee !== null ? 'open' : 'ready'
+}
+
+/** Ntasks checks every change again; this only leaves out what it is sure to refuse. */
+function actionsOn(task: ApiTask): readonly Action[] {
+  if (task.status === 'closed' || isWaiting(task) || isGate(task)) return []
+  if (task.assignee === `agent:${CLIENT_NAME}`) return ['release', 'close']
+  if (task.assignee !== null) return []
+  return stateOf(task) === 'ready' ? ['claim', 'close'] : ['close']
 }
 
 function askOf(task: ApiTask): Ask | null {

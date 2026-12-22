@@ -25,6 +25,16 @@ export default defineCheck({
     },
     persisted: open('rcp-a1b2')
   },
+  held: {
+    requests: {
+      ...requests,
+      'tasks.get': ok({
+        task: { ...detail, state: 'in_progress', assignee: 'Ntasks for Orca', can: ['release', 'close'] },
+        started: null
+      })
+    },
+    persisted: open('rcp-a1b2')
+  },
   'not-connected': { requests: { 'connection.read': ok({ state: 'not_connected', address: '' }) } },
   approve: {
     requests: {

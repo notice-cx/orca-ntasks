@@ -5,7 +5,9 @@ import type { Answer, Board, Connection, StartOptions } from '../protocol'
 export const NOW = Date.parse('2026-12-22T10:00:00.000Z')
 export const ADDRESS = 'https://ntasks.example.com'
 export const ok = <T>(value: T): Answer<T> => ({ ok: true, value })
-export const connected: Answer<Connection> = ok({ state: 'connected', address: ADDRESS })
+export const connected: Answer<Connection> = ok({ state: 'connected', address: ADDRESS, canChange: true })
+/** A sign-in that only reads, as every first one is. */
+export const reading: Answer<Connection> = ok({ state: 'connected', address: ADDRESS, canChange: false })
 
 const area = (areaId: string, name: string, prefix: string): TaskArea => ({
   workspaceId: 'w-1',
@@ -50,12 +52,15 @@ export const board: Board = {
   started: [
     { task: timer, areaName: 'Recipes', workspaceId: 'ws-1', workspaceName: 'rcp-f5g6-fix-the-timer-sound-on-iphone' }
   ],
-  readAt: NOW - 5 * 60_000
+  readAt: NOW - 5 * 60_000,
+  revision: 1
 }
 
 export const detail: TaskDetail = {
   ...images,
   areaName: 'Recipes',
+  can: ['claim', 'close'],
+  criteria: ['The list loads in under a second on a phone', 'The recipe page still shows the full photo'],
   url: `${ADDRESS}/rcp-a1b2`,
   description:
     'Recipe cards load full-size photos, so the list takes **four seconds** on a phone.\n\n1. Serve a card-sized copy of each photo.\n2. Keep the full photo on the recipe page.',
@@ -78,6 +83,8 @@ export const detail: TaskDetail = {
 export const decision: TaskDetail = {
   ...detail,
   ...layout,
+  can: [],
+  criteria: [],
   url: `${ADDRESS}/rcp-b7c8`,
   description: 'The new page shows the steps next to the ingredients. Both drafts are in the design file.',
   acceptance: '',
