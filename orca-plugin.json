@@ -11,6 +11,7 @@
   "repository": "https://github.com/notice-cx/orca-ntasks",
   "homepage": "https://ntasks.notice.cx/",
   "license": "MIT",
+  "icon": "assets/icon.png",
   "engines": {
     "orca": ">=1.4.274"
   },

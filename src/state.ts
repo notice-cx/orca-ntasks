@@ -271,7 +271,11 @@ async function startEnded(
   } else if (open?.ref.id === taskId) {
     const failure = await keep(answer)
     update(form, (now) => (now === null ? now : { ...now, failure }))
-    if (failure.code === 'not_ready') await readTask(open.ref)
+    if (failure.code === 'not_ready') {
+      // The task read again has no Start form to hold the reason.
+      update(startNotes, (now) => ({ ...now, [taskId]: failure.message }))
+      await readTask(open.ref)
+    }
   }
   await refresh()
 }

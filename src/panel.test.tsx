@@ -82,6 +82,23 @@ test('a start that failed says why, and can be pressed again', async () => {
   assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, false)
 })
 
+test('says why when someone else took the task first', async () => {
+  let taken = false
+  panel = await open({
+    'tasks.get': () =>
+      ok({ task: taken ? { ...detail, state: 'in_progress', assignee: 'codex' } : detail, started: null }) as never,
+    'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null })
+  })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  await panel.press({ text: 'Start Claude Code' })
+  taken = true
+  const message = 'Someone is working on this task now, so no agent was started.'
+  await panel.post('start.ended', { taskId: detail.ref.id, answer: { ok: false, code: 'not_ready', message } })
+  assert.ok(panel.find({ text: message }))
+  assert.ok(panel.find({ text: 'In progress' }))
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' }), null)
+})
+
 test('a task waiting for the person is answered in Ntasks, not started', async () => {
   panel = await open({ 'tasks.get': ok({ task: decision, started: null }) })
   await panel.select({ type: 'Tabs' }, 'waiting')
