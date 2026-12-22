@@ -1,4 +1,3 @@
-import 'orca'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { Boards, keepChecking, WaitingCount } from './board'
 import { Connection } from './connection'
