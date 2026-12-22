@@ -31,13 +31,13 @@
     },
     {
       "path": "assets/start-light.png",
-      "alt": "A ready task with its project, agent and Start button, the same task with Open workspace, and a decision with two choices.",
+      "alt": "A ready task with its project, agent and Start button, the same task once started with Open workspace, and the list of started tasks.",
       "caption": "Confirm the project and the agent, then press Start.",
       "theme": "light"
     },
     {
       "path": "assets/start-dark.png",
-      "alt": "A ready task with its project, agent and Start button, the same task with Open workspace, and a decision with two choices.",
+      "alt": "A ready task with its project, agent and Start button, the same task once started with Open workspace, and the list of started tasks.",
       "caption": "Confirm the project and the agent, then press Start.",
       "theme": "dark"
     },
