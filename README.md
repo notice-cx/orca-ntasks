@@ -4,7 +4,7 @@ See your [Ntasks](https://ntasks.notice.cx/) tasks in Orca's sidebar, and start 
 
 Ntasks is an open-source task list that people and their AI agents share. Agents claim work, record progress and ask you for decisions there. You run it on your own Cloudflare account, within the free plan. [Orca](https://orca.dev/) is a desktop app for running coding agents side by side, each in its own workspace.
 
-![Orca's sidebar with the Ntasks panel: tasks that are ready to start, grouped by Area, and one task open with its project, agent and Start button.](assets/cover.png)
+![The Ntasks panel in Orca: ready tasks by Area, a task with its project, agent and Start button, and the tasks waiting for a person.](assets/cover.png)
 
 ## What it does
 

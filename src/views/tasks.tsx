@@ -1,5 +1,5 @@
 import {
-  Badge,
+  Box,
   Button,
   Callout,
   EmptyState,
@@ -42,7 +42,7 @@ import {
   words,
   type Tab as TabName
 } from '../state'
-import { ASKS, rowNote } from '../words'
+import { rowNote } from '../words'
 
 const EMPTY = {
   ready: { title: 'Nothing is ready to start', description: 'Tasks appear here when nothing holds them up.' },
@@ -56,10 +56,7 @@ const EMPTY = {
 const pressRow = (item: TaskItem) => () => void openTask(item.ref, item.title)
 
 const TaskRow = (item: TaskItem, list: 'ready' | 'waiting' | 'search') => (
-  <ListItem key={item.ref.id} title={item.title} description={rowNote(item, list)} onPress={pressRow(item)}>
-    {list === 'ready' && item.next ? <Badge tone="accent">Next</Badge> : null}
-    {list === 'waiting' && item.ask !== null ? <Badge tone="warning">{ASKS[item.ask]}</Badge> : null}
-  </ListItem>
+  <ListItem key={item.ref.id} title={item.title} description={rowNote(item, list)} onPress={pressRow(item)} />
 )
 
 function AreaGroup({ name, id, tasks, list }: { name: string; id: string; tasks: TaskItem[]; list: 'ready' | 'waiting' }) {
@@ -199,15 +196,17 @@ export function TasksView() {
   return (
     <Stack gap="md">
       <Row gap="xs">
-        <Input
-          label="Search tasks"
-          labelHidden
-          type="search"
-          placeholder="Search tasks"
-          value={read(words)}
-          onChange={type}
-          onSubmit={() => void search()}
-        />
+        <Box grow>
+          <Input
+            label="Search tasks"
+            labelHidden
+            type="search"
+            placeholder="Search tasks"
+            value={read(words)}
+            onChange={type}
+            onSubmit={() => void search()}
+          />
+        </Box>
         <IconButton
           icon="refresh"
           label="Refresh"

@@ -15,15 +15,17 @@ export const STATES: Record<TaskState, string> = {
 }
 
 export const ASKS: Record<Ask, string> = {
-  approve: 'Approve',
-  choose: 'Choose',
-  answer: 'Answer',
-  do: 'Do'
+  approve: 'Needs your approval',
+  choose: 'Needs your choice',
+  answer: 'Needs your answer',
+  do: 'Needs you to do something'
 }
 
 /** The line under a task's title in a list. */
 export function rowNote(item: TaskItem, tab: 'ready' | 'waiting' | 'search'): string {
   const notes = [item.ref.id]
+  if (tab === 'ready' && item.next) notes.unshift('Next')
+  if (tab === 'waiting' && item.ask !== null) notes.unshift(ASKS[item.ask])
   if (tab === 'search') notes.push(STATES[item.state])
   if (tab !== 'waiting' && item.priority < 2) notes.push(`${priorityName(item.priority)} priority`)
   if (tab === 'search' && item.state === 'in_progress' && item.assignee !== null) notes.push(item.assignee)

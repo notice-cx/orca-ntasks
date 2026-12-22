@@ -141,7 +141,7 @@ function Question({ detail }: { detail: TaskDetail }) {
   if (detail.question === null) return null
   return (
     <Stack gap="xs">
-      <Heading level={3}>{detail.question}</Heading>
+      <Text weight="semibold">{detail.question}</Text>
       <List label="Choices">
         {detail.options.map((option) => (
           <ListItem key={option.key} title={option.label} description={option.detail}>

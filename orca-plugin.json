@@ -12,6 +12,36 @@
   "homepage": "https://ntasks.notice.cx/",
   "license": "MIT",
   "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "The Ntasks panel in Orca: ready tasks by Area, a task with its project, agent and Start button, and the tasks waiting for a person."
+  },
+  "screenshots": [
+    {
+      "path": "assets/tasks-light.png",
+      "alt": "Three tabs of the panel: tasks ready to start, tasks waiting for a person, and tasks started from this Orca.",
+      "caption": "What is ready, and what waits for you.",
+      "theme": "light"
+    },
+    {
+      "path": "assets/tasks-dark.png",
+      "alt": "Three tabs of the panel: tasks ready to start, tasks waiting for a person, and tasks started from this Orca.",
+      "caption": "What is ready, and what waits for you.",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/start-light.png",
+      "alt": "A ready task with its project, agent and Start button, the same task with Open workspace, and a decision with two choices.",
+      "caption": "Confirm the project and the agent, then press Start.",
+      "theme": "light"
+    },
+    {
+      "path": "assets/start-dark.png",
+      "alt": "A ready task with its project, agent and Start button, the same task with Open workspace, and a decision with two choices.",
+      "caption": "Confirm the project and the agent, then press Start.",
+      "theme": "dark"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.274"
   },
