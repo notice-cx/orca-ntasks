@@ -1,5 +1,5 @@
 /** An Ntasks in memory, for tests: its sign-in, reads and writes, with invented tasks. */
-import type { ApiComment, ApiTask } from '../ntasks/api'
+import type { ApiComment, ApiEpic, ApiTask } from '../ntasks/api'
 import { openCriteria } from '../ntasks/criteria'
 
 export const ORIGIN = 'https://ntasks.example.com'
@@ -44,6 +44,7 @@ export class FakeNtasks {
     }),
     apiTask('gdn-1', 'Show frost dates', { status: 'in_progress', assignee: 'agent:codex' })
   ]
+  epics: (ApiEpic & { area: string })[] = []
   version = 70
   /** Set to make every request fail, as with no network. */
   offline = false
@@ -153,7 +154,12 @@ export class FakeNtasks {
     if (url.pathname === '/api/workspaces') return Response.json({ workspaces: [WORKSPACE] })
     if (url.pathname === '/api/areas') return Response.json({ areas: AREAS })
     if (url.pathname === '/api/changes') return Response.json({ events: [], lastSeq: this.lastSeq })
-    if (url.pathname === '/api/tasks') return Response.json({ tasks: here.filter((task) => task.status !== 'closed'), lastSeq: this.lastSeq })
+    if (url.pathname === '/api/tasks')
+      return Response.json({
+        tasks: here.filter((task) => task.status !== 'closed'),
+        epics: this.epics.filter((epic) => epic.area === area),
+        lastSeq: this.lastSeq
+      })
     if (url.pathname === '/api/tasks/search') {
       const words = url.searchParams.get('q')?.toLowerCase() ?? ''
       const tasks = this.tasks.filter((task) => task.title.toLowerCase().includes(words))

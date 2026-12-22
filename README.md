@@ -12,13 +12,27 @@ Ntasks is an open-source task list that people and their AI agents share. Agents
 - **For you** lists what waits for a person: approvals, choices, questions and steps.
 - **Started** lists the tasks you started from this Orca, each with its workspace.
 - **Search** finds tasks in every Area you connected.
-- A task shows its description, acceptance, state, links and latest comments, and opens in Ntasks.
+- A task shows its state, priority, description, acceptance, links and latest comments, and opens in Ntasks.
 - **Comment**, **Claim** and **Close** change the task from the panel. Claim takes a task so no agent does, and **Release** gives it back. Ntasks shows “Ntasks for Orca” as who did it.
 - **Start** creates a workspace in the project you pick and starts your agent there. The panel remembers the project for each Area.
 
 - **The status bar** counts the tasks waiting for you, and shows nothing when none wait.
 
 You answer approvals and choices in Ntasks: the panel links to the task.
+
+### What the symbols mean
+
+They are the ones Ntasks uses, and a screen reader says each one's name.
+
+| Symbol | Meaning |
+|---|---|
+| Checklist, bug, bulb, wrench, layers | A task, a bug, a feature, a chore, an epic |
+| Fork, stamp, clipboard, in amber | A choice, an approval or steps that wait for you |
+| Solid purple **P0**, light purple **P1** | What to do first. **P2** to **P4** stay grey |
+| Open, amber, half blue, red and dashed circle, green tick | Ready, waiting for you, in progress, not ready yet, set aside, closed |
+| Green ring | How much of an epic or a checklist is done |
+| Letter on a colour | The Area, by the first letter of its task ids |
+| Claude's or OpenAI's mark, robot, person | Who holds the task or wrote the comment |
 
 ## Install
 
@@ -89,10 +103,10 @@ orca plugin check .     # draws every screen with invented tasks
 orca plugin dev load .  # loads the folder into your Orca
 ```
 
-`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/panel.tsx` draws what `src/state.ts` holds. Tests and pictures use invented tasks.
+`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, with Google Chrome. Tests and pictures use invented tasks.
 
 Report a problem in this repository's issues.
 
 ## License
 
-[MIT](LICENSE). Ntasks itself is a separate program under AGPL-3.0; this plugin talks to it over its public API and contains none of its code.
+[MIT](LICENSE). Ntasks itself is a separate program under AGPL-3.0; this plugin talks to it over its public API and contains none of its code. The symbols in `assets/marks/` include work of others: [their notices](assets/NOTICE.md).

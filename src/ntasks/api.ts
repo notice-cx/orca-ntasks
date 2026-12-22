@@ -46,6 +46,22 @@ export interface ApiTask {
   readonly project?: string
 }
 
+/** How far an epic is: how many of its tasks are closed. */
+export interface ApiEpic {
+  readonly id: string
+  readonly title: string
+  readonly status: string
+  readonly priority: number
+  readonly total: number
+  readonly closed: number
+}
+
+export interface ApiBoard {
+  readonly tasks: readonly ApiTask[]
+  readonly epics: readonly ApiEpic[] | null
+  readonly lastSeq: number
+}
+
 export interface ApiOption {
   readonly key: string
   readonly label: string
@@ -103,8 +119,8 @@ export class NtasksApi {
     return (await this.read<{ areas: ApiArea[] }>('/api/areas', {}, workspaceId)).areas
   }
 
-  /** An Area's tasks that are not closed or set aside, and the last change they include. */
-  board(workspaceId: string, areaId: string): Promise<{ tasks: readonly ApiTask[]; lastSeq: number }> {
+  /** An Area's tasks that are not closed or set aside, its epics, and the last change they include. */
+  board(workspaceId: string, areaId: string): Promise<ApiBoard> {
     return this.read(
       '/api/tasks',
       { area: areaId, status: 'open,in_progress,blocked', externalLinks: 'none' },

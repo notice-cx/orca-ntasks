@@ -1,6 +1,6 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from './panel'
-import { ADDRESS, board, connected, decision, detail, ok, reading, startOptions } from './testing/sample'
+import { ADDRESS, board, codex, connected, decision, detail, ok, reading, results, startOptions } from './testing/sample'
 
 let panel: TestPanel | undefined
 afterEach(() => {
@@ -30,9 +30,9 @@ test('lists ready tasks by Area, and the ones waiting for the person', async () 
   assert.ok(panel.find({ text: 'Recipes', role: 'heading' }))
   assert.ok(panel.find({ role: 'button', text: /Shrink the recipe card images/ }))
   assert.equal(panel.find({ text: /Sort saved recipes/ }), null)
-  await panel.press({ text: 'Show 1 more' })
+  await panel.press({ text: 'Show 2 more' })
   assert.ok(panel.find({ role: 'button', text: /Sort saved recipes/ }))
-  await panel.select({ type: 'Tabs' }, 'waiting')
+  await panel.press({ role: 'button', text: /For you/ })
   assert.ok(panel.find({ role: 'button', text: /Approve sending the weekly recipe email/ }))
   assert.equal(panel.find({ text: /Shrink the recipe card images/ }), null)
   await panel.select({ label: 'Area' }, 'garden')
@@ -86,7 +86,7 @@ test('says why when someone else took the task first', async () => {
   let taken = false
   panel = await open({
     'tasks.get': () =>
-      ok({ task: taken ? { ...detail, state: 'in_progress', assignee: 'codex' } : detail, started: null }) as never,
+      ok({ task: taken ? { ...detail, state: 'in_progress', assignee: codex } : detail, started: null }) as never,
     'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null })
   })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
@@ -101,11 +101,28 @@ test('says why when someone else took the task first', async () => {
 
 test('a task waiting for the person is answered in Ntasks, not started', async () => {
   panel = await open({ 'tasks.get': ok({ task: decision, started: null }) })
-  await panel.select({ type: 'Tabs' }, 'waiting')
+  await panel.press({ role: 'button', text: /For you/ })
   await panel.press({ role: 'button', text: /Pick the new recipe page layout/ })
   assert.equal(panel.find({ label: 'Agent' }), null)
   await panel.press({ text: 'Answer in Ntasks' })
   assert.deepEqual(panel.host.callsOf('shell.openExternal'), [{ url: `${ADDRESS}/rcp-b7c8` }])
+})
+
+test('a row says in words what its symbols show', async () => {
+  panel = await open({ 'tasks.search': ok({ tasks: results, total: results.length }) })
+  assert.ok(panel.find({ role: 'button', text: /Make recipes faster to cook from.*4 of 9.*2 ready/ }))
+  await panel.press({ role: 'button', text: /Started/ })
+  assert.ok(panel.find({ role: 'button', text: /Fix the timer sound.*In progress.*Codex/ }))
+  await panel.type({ label: 'Search tasks', type: 'Input' }, 'recipe')
+  await panel.submit({ label: 'Search tasks', type: 'Input' })
+  for (const words of [/rating.*Not ready yet/, /units.*Set aside/, /share link.*Closed/])
+    assert.ok(panel.find({ role: 'button', text: words }))
+})
+
+test('acceptance written as a checklist says which points are done', async () => {
+  panel = await open()
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  assert.ok(panel.find({ text: '1 of 3' }))
 })
 
 const SIGNING_IN = ok({ state: 'signing_in', address: ADDRESS, url: `${ADDRESS}/approve` })
@@ -174,8 +191,8 @@ test('a started task says it is not claimed yet, and leaves the ready list', asy
     'tasks.get': ok({ task: detail, started })
   })
   assert.equal(panel.find({ role: 'button', text: /Shrink the recipe card images/ }), null)
-  await panel.select({ type: 'Tabs' }, 'started')
-  assert.ok(panel.find({ role: 'button', text: /Started, not claimed yet · rcp-a1b2/ }))
+  await panel.press({ role: 'button', text: /Started/ })
+  assert.ok(panel.find({ role: 'button', text: /Started, not claimed yet.*rcp-a1b2/ }))
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
   assert.ok(panel.find({ text: 'Started, not claimed yet' }))
   assert.equal(panel.find({ text: 'Ready to start' }), null)
@@ -223,7 +240,7 @@ test('a refused change says why, shows the task as it is now and keeps the comme
   panel = await open({
     'tasks.get': () =>
       ok({
-        task: taken ? { ...detail, state: 'in_progress', assignee: 'codex', can: [] } : detail,
+        task: taken ? { ...detail, state: 'in_progress', assignee: codex, can: [] } : detail,
         started: null
       }) as never,
     'task.change': () => {

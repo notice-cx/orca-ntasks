@@ -29,7 +29,7 @@ export default defineCheck({
     requests: {
       ...requests,
       'tasks.get': ok({
-        task: { ...detail, state: 'in_progress', assignee: 'Ntasks for Orca', can: ['release', 'close'] },
+        task: { ...detail, state: 'in_progress', assignee: { name: 'Ntasks for Orca', kind: 'agent' }, can: ['release', 'close'] },
         started: null
       })
     },

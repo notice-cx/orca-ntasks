@@ -4,8 +4,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { NtasksError } from './errors'
-import type { ApiArea, ApiLink, ApiTask, Closing, NtasksApi } from './api'
-import { openCriteria } from './criteria'
+import type { ApiArea, ApiBoard, ApiLink, ApiTask, Closing, NtasksApi } from './api'
+import { criteriaOf, openCriteria, type Criterion } from './criteria'
 import { CLIENT_NAME } from './oauth'
 
 export interface TaskRef {
@@ -29,6 +29,12 @@ export type Ask = 'approve' | 'do' | 'choose' | 'answer'
 /** Where a task stands, in the words the panel shows. */
 export type TaskState = 'open' | 'ready' | 'waiting' | 'in_progress' | 'blocked' | 'set_aside' | 'closed'
 
+/** Who holds a task or wrote a comment, with the mark that goes with them. */
+export interface Actor {
+  readonly name: string
+  readonly kind: 'claude' | 'codex' | 'agent' | 'person'
+}
+
 export interface TaskItem {
   readonly ref: TaskRef
   readonly title: string
@@ -38,7 +44,19 @@ export interface TaskItem {
   readonly next: boolean
   readonly priority: number
   readonly type: string
-  readonly assignee: string | null
+  readonly assignee: Actor | null
+  /** The id of the epic or task it is part of. */
+  readonly parent: string | null
+  /** How many open tasks wait for this one, as far as its Area's list shows. */
+  readonly unblocks: number
+}
+
+export interface Epic {
+  readonly ref: TaskRef
+  readonly title: string
+  readonly priority: number
+  readonly done: number
+  readonly total: number
 }
 
 /** What the person can do to a task besides commenting on it. */
@@ -58,22 +76,25 @@ export interface TaskDetail extends TaskItem {
   readonly url: string
   readonly description: string
   readonly acceptance: string
+  /** The acceptance as a checklist, or null when it is written another way. */
+  readonly checklist: readonly Criterion[] | null
   readonly question: string | null
   readonly options: readonly { key: string; label: string; detail: string; recommended: boolean }[]
   readonly steps: readonly { text: string; done: boolean }[]
   readonly labels: readonly string[]
   readonly updatedAt: number
-  readonly parent: { id: string; title: string } | null
+  readonly partOf: { id: string; title: string } | null
   readonly waitsOn: readonly { id: string; title: string }[]
   readonly links: readonly { url: string; title: string }[]
   /** The newest comments, newest first. */
-  readonly comments: readonly { id: string; author: string; text: string; at: number }[]
+  readonly comments: readonly { id: string; author: Actor; text: string; at: number }[]
   readonly commentCount: number
 }
 
 export interface TaskList {
   readonly areas: readonly TaskArea[]
   readonly tasks: readonly TaskItem[]
+  readonly epics: readonly Epic[]
   /** Areas that could not be read this time. */
   readonly unread: readonly string[]
 }
@@ -99,7 +120,7 @@ const isWebAddress = (url: string) => /^https?:\/\//iu.test(url)
 
 export class NtasksSource {
   private places: { areas: readonly TaskArea[]; keys: ReadonlyMap<string, TaskArea> } | null = null
-  private boards = new Map<string, readonly ApiTask[]>()
+  private boards = new Map<string, ApiBoard>()
   private seen = new Map<string, number>()
   /** The key of each change Ntasks has not answered yet, so sending it again makes it once. */
   private readonly unanswered = new Map<string, string>()
@@ -109,7 +130,7 @@ export class NtasksSource {
   /** Every Area's tasks that are not closed or set aside. */
   async list(): Promise<TaskList> {
     const { areas } = await this.readPlaces(true)
-    const boards = new Map<string, readonly ApiTask[]>()
+    const boards = new Map<string, ApiBoard>()
     const seen = new Map<string, number>()
     const unread: string[] = []
     let failure: unknown
@@ -118,7 +139,7 @@ export class NtasksSource {
       for (let area = queue.shift(); area !== undefined; area = queue.shift()) {
         try {
           const board = await this.api.board(area.workspaceId, area.areaId)
-          boards.set(area.areaId, board.tasks)
+          boards.set(area.areaId, board)
           // The oldest read counts, so a change made while the others were read is not missed.
           seen.set(area.workspaceId, Math.min(seen.get(area.workspaceId) ?? Infinity, board.lastSeq))
         } catch (error) {
@@ -168,6 +189,7 @@ export class NtasksSource {
       url: `${this.api.origin}/${encodeURIComponent(task.id)}`,
       description: cut(task.description, LONG_TEXT),
       acceptance: cut(task.acceptance, LONG_TEXT),
+      checklist: checklistOf(task.acceptance),
       question: task.choices?.question ?? null,
       options: (task.choices?.options ?? []).map((option) => ({
         key: option.key,
@@ -178,7 +200,7 @@ export class NtasksSource {
       steps: (task.steps ?? []).map((step) => ({ text: step.text, done: step.done !== null })),
       labels: task.labels.filter((label) => label !== NEXT_LABEL),
       updatedAt: Date.parse(task.updatedAt),
-      parent: parent === null ? null : { id: parent.id, title: parent.title },
+      partOf: parent === null ? null : { id: parent.id, title: parent.title },
       waitsOn: task.dependencies.filter(isOpenBlocker).map((link) => ({ id: link.id, title: link.title ?? '' })),
       links: task.externalLinks.filter((link) => isWebAddress(link.url)).map(({ url, title }) => ({ url, title })),
       comments: [...comments]
@@ -186,7 +208,7 @@ export class NtasksSource {
         .slice(0, COMMENTS)
         .map(({ id, author, text, createdAt }) => ({
           id,
-          author: author.replace(/^(?:agent|service|person):/u, ''),
+          author: actorOf(author),
           text: cut(text, COMMENT_TEXT),
           at: Date.parse(createdAt)
         })),
@@ -216,7 +238,7 @@ export class NtasksSource {
     const { areas } = await this.readPlaces(false)
     const near = areas.filter((area) => area.workspaceId === ref.workspaceId)
     const named = near.find((area) => area.areaId === ref.areaId)
-    const held = near.find((area) => this.boards.get(area.areaId)?.some((task) => task.id === ref.id))
+    const held = near.find((area) => this.boards.get(area.areaId)?.tasks.some((task) => task.id === ref.id))
     const filed = near.find((area) => ref.id.startsWith(`${area.prefix}-`))
     for (const area of new Set([named, held, filed])) {
       if (area === undefined) continue
@@ -247,16 +269,31 @@ export class NtasksSource {
   }
 
   private shown(areas: readonly TaskArea[]): Omit<TaskList, 'unread'> {
+    const waiting = new Map<string, number>()
+    for (const { tasks } of this.boards.values())
+      for (const task of tasks)
+        for (const link of task.dependencies.filter(isOpenBlocker)) waiting.set(link.id, (waiting.get(link.id) ?? 0) + 1)
     const tasks = areas.flatMap((area) => {
-      const board = this.boards.get(area.areaId) ?? []
+      const board = this.boards.get(area.areaId)?.tasks ?? []
       // An approval is the one question for the task it holds, so that task is not listed as well.
       const approvals = new Set(board.filter((task) => isWaiting(task) && isGate(task)).map((task) => task.id))
       return board
         .filter((task) => !isWaiting(task) || isGate(task) || !task.dependencies.some((link) => approvals.has(link.id)))
-        .map((task) => itemOf(area, task))
+        .map((task) => ({ ...itemOf(area, task), unblocks: waiting.get(task.id) ?? 0 }))
         .sort(byUrgency)
     })
-    return { areas, tasks }
+    const epics = areas.flatMap((area) =>
+      (this.boards.get(area.areaId)?.epics ?? [])
+        .filter((epic) => epic.status !== 'closed')
+        .map(({ id, title, priority, closed, total }) => ({
+          ref: { workspaceId: area.workspaceId, areaId: area.areaId, id },
+          title,
+          priority,
+          done: closed,
+          total
+        }))
+    )
+    return { areas, tasks, epics }
   }
 
   private async readPlaces(fresh: boolean) {
@@ -321,8 +358,23 @@ const itemOf = (area: TaskArea, task: ApiTask): TaskItem => ({
   next: task.labels.includes(NEXT_LABEL),
   priority: task.priority,
   type: task.issueType,
-  assignee: task.assignee?.replace(/^(?:agent|service|person):/u, '') ?? null
+  assignee: task.assignee === null ? null : actorOf(task.assignee),
+  parent: task.parent,
+  unblocks: 0
 })
+
+/** Ntasks names everyone `agent:`, `service:` or `person:`; a name without either is a person's. */
+function actorOf(id: string): Actor {
+  const [, kind = 'person', name = id] = /^(agent|service|person):(.*)$/su.exec(id) ?? []
+  if (kind === 'person') return { name, kind }
+  if (/\bclaude\b|anthropic/iu.test(name)) return { name, kind: 'claude' }
+  return { name, kind: /codex|openai|chatgpt|gpt/iu.test(name) ? 'codex' : 'agent' }
+}
+
+const checklistOf = (acceptance: string): readonly Criterion[] | null => {
+  const points = acceptance.length > LONG_TEXT ? [] : criteriaOf(acceptance)
+  return points.length > 0 && points.every((point) => point.boxed) ? points : null
+}
 
 /** Next first, then by priority; the sort keeps the order Ntasks listed the rest in. */
 const byUrgency = (a: TaskItem, b: TaskItem) => Number(b.next) - Number(a.next) || a.priority - b.priority

@@ -183,11 +183,33 @@ test('lists ready and waiting tasks, with an approval once', async () => {
   assert.equal(value(await worker.request('tasks.list', { have: revision })), null)
 })
 
+test('says how far an epic is and what waits for a task, from the requests the list already makes', async () => {
+  ntasks.epics = [
+    { area: 'area-recipes', id: 'rcp-9', title: 'Cook faster', status: 'open', priority: 1, total: 5, closed: 2 },
+    { area: 'area-recipes', id: 'rcp-8', title: 'Done with', status: 'closed', priority: 1, total: 3, closed: 3 }
+  ]
+  const blocks = { type: 'blocks', title: 'Add a cook mode', status: 'open' }
+  ntasks.tasks = [
+    apiTask('rcp-1', 'Add a cook mode', { parent: 'rcp-9' }),
+    apiTask('rcp-5', 'Dim the screen', { ready: false, dependencies: [{ id: 'rcp-1', ...blocks }] })
+  ]
+  await connect()
+  const before = ntasks.requests.length
+  const { epics, tasks } = await list()
+  assert.deepEqual(epics.map(({ ref, done, total }) => [ref.id, done, total]), [['rcp-9', 2, 5]])
+  assert.deepEqual(tasks.map(({ ref, parent, unblocks }) => [ref.id, parent, unblocks]), [
+    ['rcp-1', 'rcp-9', 1],
+    ['rcp-5', null, 0]
+  ])
+  // The workspaces, their Areas, and one list for each Area.
+  assert.equal(ntasks.requests.length - before, 4)
+})
+
 test('opens a linked task that is in another Area', async () => {
   await connect()
   const ref = { ...(await refOf('rcp-1')), id: 'gdn-1' }
   const { task } = value(await worker.request('tasks.get', { ref }))
-  assert.deepEqual([task.areaName, task.assignee], ['Garden planner', 'codex'])
+  assert.deepEqual([task.areaName, task.assignee], ['Garden planner', { name: 'codex', kind: 'codex' }])
 })
 
 test('the prompt names the task and repeats none of its text', async () => {
@@ -293,7 +315,7 @@ test('comments on, claims, gives back and closes a task', async () => {
   value(await make('rcp-1', { kind: 'comment', text: 'Try it on a phone.' }))
   value(await make('rcp-1', { kind: 'claim' }))
   const claimed = await detailOf('rcp-1')
-  assert.deepEqual([claimed.state, claimed.assignee, claimed.can], ['in_progress', 'Ntasks for Orca', ['release', 'close']])
+  assert.deepEqual([claimed.state, claimed.assignee?.name, claimed.can], ['in_progress', 'Ntasks for Orca', ['release', 'close']])
   assert.deepEqual(claimed.comments.map(({ text }) => text), ['Try it on a phone.'])
   value(await make('rcp-1', { kind: 'release' }))
   assert.deepEqual((await detailOf('rcp-1')).can, ['claim', 'close'])

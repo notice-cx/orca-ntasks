@@ -1,5 +1,20 @@
 /** Commenting on, claiming, giving back and closing the open task. */
-import { Box, Button, Callout, Field, read, Row, Select, set, Spinner, Stack, Text, Textarea, update } from 'orca'
+import {
+  Box,
+  Button,
+  Callout,
+  Field,
+  Heading,
+  read,
+  Row,
+  Select,
+  set,
+  Spinner,
+  Stack,
+  Text,
+  Textarea,
+  update
+} from 'orca'
 import type { Resolution } from '../ntasks/api'
 import type { TaskDetail } from '../ntasks/source'
 import {
@@ -15,6 +30,7 @@ import {
   whenAllowed,
   type CloseForm
 } from '../state'
+import { Problem } from './parts'
 
 const RESOLUTIONS: Record<Resolution, string> = {
   done: 'Done',
@@ -24,12 +40,6 @@ const RESOLUTIONS: Record<Resolution, string> = {
 /** What Ntasks takes: longer text is refused. */
 const LIMITS = { comment: 4096, reason: 2048, evidence: 4096 }
 
-const Problem = ({ message }: { message: string }) => (
-  <Callout tone="danger" icon="error">
-    <Text>{message}</Text>
-  </Callout>
-)
-
 /** Shown where the person pressed, when the sign-in only reads. */
 function AccessNeeded({ at }: { at: 'actions' | 'comment' }) {
   if (read(askingAccess) !== at) return null
@@ -38,13 +48,10 @@ function AccessNeeded({ at }: { at: 'actions' | 'comment' }) {
   return (
     <Callout tone="accent" icon="edit" title="Let Orca change tasks">
       <Stack gap="xs">
-        <Text>
-          Orca can only read your tasks now. Approve the change in Ntasks, and choose every Area you want to see here:
-          the new approval replaces the last one.
-        </Text>
+        <Text>Approve it in Ntasks, and choose every Area to show here. This replaces your last approval.</Text>
         {failure === null ? null : <Problem message={failure.message} />}
         <Row gap="xs" wrap>
-          <Button size="sm" variant="solid" onPress={() => void connect(true)} disabled={busy}>
+          <Button size="sm" variant="solid" tone="accent" onPress={() => void connect(true)} disabled={busy}>
             Continue
           </Button>
           <Button size="sm" variant="ghost" onPress={() => set(askingAccess, null)}>
@@ -73,7 +80,7 @@ function CloseTask({ detail, now }: { detail: TaskDetail; now: CloseForm }) {
           : []
     })
   return (
-    <Box border radius="md" padding="sm" gap="sm">
+    <Box border radius="lg" background="card" padding="sm" gap="sm">
       <Select
         label="Close as"
         value={now.resolution}
@@ -92,7 +99,7 @@ function CloseTask({ detail, now }: { detail: TaskDetail; now: CloseForm }) {
           disabled={busy}
         />
       </Field>
-      {criteria.length === 0 ? null : <Text weight="semibold">What shows that each point is met?</Text>}
+      {criteria.length === 0 ? null : <Heading level={2}>What shows that each point is met?</Heading>}
       {criteria.map((one) => (
         <Field key={one} label={one.slice(0, 200)} required>
           <Textarea
@@ -107,7 +114,7 @@ function CloseTask({ detail, now }: { detail: TaskDetail; now: CloseForm }) {
         </Field>
       ))}
       <Row gap="xs" wrap>
-        <Button variant="solid" onPress={send} disabled={busy || !ready}>
+        <Button variant="solid" tone="accent" onPress={send} disabled={busy || !ready}>
           {busy ? 'Closing…' : 'Close task'}
         </Button>
         <Button variant="ghost" onPress={() => set(closeForm, null)} disabled={busy}>
