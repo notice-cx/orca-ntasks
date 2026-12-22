@@ -35,6 +35,7 @@ const item = (id: string, title: string, more: Partial<TaskItem> = {}): TaskItem
   assignee: null,
   parent: null,
   unblocks: 0,
+  after: [],
   ...more
 })
 const epic = (id: string, title: string, priority: number, done: number, total: number): Epic => ({
@@ -111,10 +112,10 @@ export const board: Board = {
     epic('gdn-s9t1', 'Plan the spring garden', 2, 6, 8)
   ],
   unread: [],
-  started: [
-    { task: timer, areaName: 'Recipes', workspaceId: 'ws-1', workspaceName: 'rcp-f5g6-fix-the-timer-sound-on-iphone' },
-    { task: reminders, areaName: 'Book club', workspaceId: 'ws-3', workspaceName: 'bkc-d4e5-send-a-reminder' },
-    { task: labels, areaName: 'Garden planner', workspaceId: 'ws-4', workspaceName: 'gdn-w1x2-print-plant-labels' }
+  sessions: [
+    { workspaceId: 'ws-1', workspaceName: 'rcp-f5g6-fix-the-timer-sound-on-iphone', agent: codex, tasks: [timer] },
+    { workspaceId: 'ws-3', workspaceName: 'bkc-d4e5-send-a-reminder', agent: claude, tasks: [reminders] },
+    { workspaceId: 'ws-4', workspaceName: 'gdn-w1x2-print-plant-labels', agent: claude, tasks: [labels] }
   ],
   readAt: NOW - 5 * 60_000,
   revision: 1
@@ -204,4 +205,23 @@ export const startOptions: StartOptions = {
 export const unclear: StartOptions = {
   ...startOptions,
   areas: { recipes: { projectKey: null, why: null, likely: ['local recipes', 'local app'] } }
+}
+
+/** One agent given four tasks together: one closed, one in hand and two to come. */
+export const together: Board = {
+  ...board,
+  sessions: [
+    {
+      workspaceId: 'ws-5',
+      workspaceName: 'rcp-h1j2-and-3-more',
+      agent: claude,
+      tasks: [
+        item('rcp-h1j2', 'Fix the broken recipe share link', { state: 'closed', type: 'bug' }),
+        item('rcp-u5v6', 'Import a recipe from a web page', { state: 'in_progress', assignee: claude, type: 'feature' }),
+        item('rcp-k1m2', 'Keep the screen on in cook mode', { type: 'feature' }),
+        item('rcp-n3p4', 'Scale the ingredients to the number of guests', { type: 'feature' })
+      ]
+    },
+    ...board.sessions
+  ]
 }

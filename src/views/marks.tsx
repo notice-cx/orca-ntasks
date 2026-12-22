@@ -93,6 +93,12 @@ export function ProgressRing({ done, total }: { done: number; total: number }) {
   return <Mark name={`progress-${eighths}`} width={14} alt="Done:" />
 }
 
+export type Ticked = 'empty' | 'some' | 'all'
+/** `label` says what pressing it does. */
+export const BoxMark = ({ ticked, label }: { ticked: Ticked; label: string }) => (
+  <Mark name={`box-${ticked}`} alt={label} line />
+)
+
 /** Its name stands beside it. */
 export const ActorMark = ({ actor, size = 16 }: { actor: Pick<Actor, 'kind'>; size?: number }) => (
   <Mark name={`who-${actor.kind}`} width={size} />

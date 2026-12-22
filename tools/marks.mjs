@@ -89,6 +89,14 @@ for (const kind of ['task', 'bug', 'feature', 'epic', 'decision', 'approval', 's
   marks[`kind-${kind}`] = icon(kind, c.quiet)
 // Amber is the colour of what waits for the person, here as in Ntasks.
 for (const kind of ['decision', 'approval', 'steps']) marks[`ask-${kind}`] = icon(kind, c.wait)
+const box = (body) => svg(16, 16, '0 0 16 16', body)
+const filled = `<rect x="1" y="1" width="14" height="14" rx="4" fill="${c.accent}"/>`
+const stroke = `fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"`
+marks['box-empty'] = box(
+  `<rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3.5" fill="none" stroke="${c.quiet}" stroke-width="1.3"/>`
+)
+marks['box-some'] = box(`${filled}<path d="M5 8h6" ${stroke}/>`)
+marks['box-all'] = box(`${filled}<path d="M4.6 8.2l2.3 2.3 4.5-4.8" ${stroke}/>`)
 const tag = (figure, fill, ink) =>
   svg(22, 16, '0 0 22 16', `<rect width="22" height="16" rx="4" fill="${fill}"/>${letters(figure, 11, 12, 11, ink)}`)
 marks['priority-0'] = tag('P0', c.top, '#fff')

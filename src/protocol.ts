@@ -1,7 +1,7 @@
 /** What the panel asks the worker, and what the worker tells the panel. */
 import type { Match } from './match'
 import type { NtasksErrorCode } from './ntasks/errors'
-import type { Change, TaskDetail, TaskItem, TaskList, TaskRef } from './ntasks/source'
+import type { Actor, Change, TaskDetail, TaskItem, TaskList, TaskRef } from './ntasks/source'
 
 export type FailureCode =
   | NtasksErrorCode
@@ -28,12 +28,13 @@ export type Connection =
 
 export type SignInOutcome = { readonly state: 'pending' } | { readonly state: 'connected' | 'cancelled' }
 
-/** A task an agent was started on from this Orca. */
-export interface StartedTask {
-  readonly task: TaskItem
-  readonly areaName: string
+/** The tasks one agent was started on from this Orca, in the order it was given them. */
+export interface StartedSession {
   readonly workspaceId: string
   readonly workspaceName: string
+  /** Null for one started by a version that did not keep it. */
+  readonly agent: Actor | null
+  readonly tasks: readonly TaskItem[]
 }
 
 export interface ProjectChoice {
@@ -51,6 +52,10 @@ export interface StartOptions {
 }
 
 export interface StartResult {
+  /** The tasks the agent was given. */
+  readonly taskIds: readonly string[]
+  /** The ones it was not, with the reason. */
+  readonly skipped: readonly { readonly id: string; readonly why: string }[]
   readonly workspaceId: string
   readonly workspaceName: string
   /** Why the agent is not running in the workspace, or null when it is. */
@@ -58,7 +63,8 @@ export interface StartResult {
 }
 
 export interface Board extends TaskList {
-  readonly started: readonly StartedTask[]
+  /** The newest first. */
+  readonly sessions: readonly StartedSession[]
   readonly readAt: number
   readonly revision: number
 }
@@ -84,14 +90,15 @@ declare module 'orca' {
     'start.options': { input: { areaIds: readonly string[] }; output: Answer<StartOptions> }
     /** Keeps a choice for the next start: the project for an Area, or the agent. */
     'start.choose': { input: { areaId: string; projectKey: string } | { agent: string }; output: Answer<null> }
+    /** Starts the agent once for each session, one after the other. Each ends with a `start.ended`. */
     'start.run': {
-      input: { ref: TaskRef; projectKey: string; agent: string }
-      output: Answer<StartResult>
+      input: { agent: string; sessions: readonly { projectKey: string; refs: readonly TaskRef[] }[] }
+      output: readonly Answer<StartResult>[]
     }
     'workspace.open': { input: { workspaceId: string }; output: Answer<null> }
   }
   interface PluginPanelEvents {
-    /** A start ended, also one the panel stopped waiting for. */
-    'start.ended': { taskId: string; answer: Answer<StartResult> }
+    /** A session started or failed, also one the panel stopped waiting for. `taskIds` are the ones asked for. */
+    'start.ended': { taskIds: readonly string[]; answer: Answer<StartResult> }
   }
 }

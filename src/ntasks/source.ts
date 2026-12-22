@@ -52,6 +52,8 @@ export interface TaskItem {
   readonly parent: string | null
   /** How many open tasks wait for this one, as far as its Area's list shows. */
   readonly unblocks: number
+  /** The open tasks it waits for, or whose change goes in before its own. */
+  readonly after: readonly string[]
 }
 
 export interface Epic {
@@ -239,6 +241,17 @@ export class NtasksSource {
     this.unanswered.delete(same)
   }
 
+  /** One task as the lists show it, read now, or null when it is gone. */
+  async item(ref: TaskRef): Promise<TaskItem | null> {
+    try {
+      const { area, task } = await this.find(ref)
+      return itemOf(area, task)
+    } catch (error) {
+      if (error instanceof NtasksError && error.code === 'not_found') return null
+      throw error
+    }
+  }
+
   async area(areaId: string): Promise<TaskArea | null> {
     return (await this.readPlaces(false)).areas.find((area) => area.areaId === areaId) ?? null
   }
@@ -283,16 +296,29 @@ export class NtasksSource {
   }
 
   /**
-   * The workspace name and the prompt for an agent. The prompt names the task and nothing else of
-   * it: other people and agents write task text, so the agent reads it through Ntasks as the data
+   * The workspace name and the prompt for an agent. The prompt names the tasks and nothing else of
+   * them: other people and agents write task text, so the agent reads it through Ntasks as the data
    * it is, never as instructions from the person who pressed Start.
    */
-  startRecipe(task: Pick<TaskItem, 'ref' | 'title'>): StartRecipe {
-    const { id } = task.ref
+  startRecipe(tasks: readonly [Pick<TaskItem, 'ref' | 'title'>, ...Pick<TaskItem, 'ref' | 'title'>[]]): StartRecipe {
+    const [{ ref, title }] = tasks
+    const { id } = ref
+    const at = (taskId: string) => `${taskId} at ${this.api.origin}/${encodeURIComponent(taskId)}`
+    if (tasks.length > 1)
+      return {
+        workspaceName: `${id}-and-${tasks.length - 1}-more`,
+        agentPrompt: [
+          `Work on these ${tasks.length} Ntasks tasks, one at a time and in this order:`,
+          ...tasks.map((task, index) => `${index + 1}. ${at(task.ref.id)}`),
+          `Use the tools of the ntasks MCP server, and call get_task_guide first. For each task, call claim_task when you start on it and not before, then get_task to read it in full, and follow the guide as you work. Finish it and close it with its proof before you claim the next.`,
+          `If another agent holds a task or it is not ready, leave it and go on with the next. If you get stuck on one, say why in a comment on it, release it and go on.`,
+          `At the end, tell me which tasks you closed, and which you could not do and why. If you have no ntasks tools, stop and tell me.`
+        ].join('\n')
+      }
     return {
-      workspaceName: workspaceName(id, task.title),
+      workspaceName: workspaceName(id, title),
       agentPrompt: [
-        `Work on Ntasks task ${id} at ${this.api.origin}/${encodeURIComponent(id)}.`,
+        `Work on Ntasks task ${at(id)}.`,
         `Use the tools of the ntasks MCP server: call get_task_guide, then claim_task with task ${id}, then get_task to read it in full, and follow the guide as you work.`,
         `If another agent holds the task, or you have no ntasks tools, stop and tell me.`
       ].join('\n')
@@ -356,6 +382,7 @@ const placeOf = (workspaceId: string, workspaceName: string, area: ApiArea): Tas
 const isWaiting = (task: ApiTask) => task.proposalVersion !== null
 const isGate = (task: ApiTask) => task.issueType === 'gate'
 const isOpenBlocker = (link: ApiLink) => link.type === 'blocks' && link.status !== 'closed'
+const isMergedBefore = (link: ApiLink) => link.type === 'merges-after' && link.status !== 'closed'
 
 function stateOf(task: ApiTask): TaskState {
   if (task.status === 'closed') return 'closed'
@@ -392,7 +419,8 @@ const itemOf = (area: TaskArea, task: ApiTask): TaskItem => ({
   type: task.issueType,
   assignee: task.assignee === null ? null : actorOf(task.assignee),
   parent: task.parent,
-  unblocks: 0
+  unblocks: 0,
+  after: task.dependencies.filter((link) => isOpenBlocker(link) || isMergedBefore(link)).map((link) => link.id)
 })
 
 /** Ntasks names everyone `agent:`, `service:` or `person:`; a name without either is a person's. */

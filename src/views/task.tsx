@@ -265,7 +265,7 @@ export function TaskView({ open }: { open: OpenTask }) {
           )}
         </Row>
       </Back>
-      <Box grow scroll="y" minHeight={0} gap="md">
+      <Box grow scroll="y" minHeight={0} gap="md" padding="xs">
         {open.title === '' ? null : (
           <Box direction="row" align="start" gap="sm">
             {detail === null ? null : <KindMark kind={kindOf(detail)} asks={detail.state === 'waiting'} line />}

@@ -3,7 +3,8 @@ import { atom, derived, plugin, read, set, shell, update, type PanelContext } fr
 import type { Match } from './match'
 import type { Resolution } from './ntasks/api'
 import type { Change, TaskDetail, TaskItem, TaskRef } from './ntasks/source'
-import type { Answer, Board, Connection, FailureCode, StartOptions } from './protocol'
+import type { Answer, Board, Connection, FailureCode, StartOptions, StartResult } from './protocol'
+import { MOST_TASKS } from './session'
 
 export type Tab = 'ready' | 'waiting' | 'started'
 
@@ -19,6 +20,13 @@ export interface OpenTask {
   readonly detail: TaskDetail | null
   readonly started: { readonly workspaceId: string; readonly workspaceName: string } | null
   readonly failure: Failure | null
+}
+
+/** How starting one session ended. */
+export interface Outcome {
+  readonly projectKey: string
+  readonly taskIds: readonly string[]
+  readonly answer: Answer<StartResult>
 }
 
 /** What the person fills in to close a task. */
@@ -68,6 +76,12 @@ export const launchFailure = atom<Failure | null>(null)
 export const choosing = atom(false)
 /** Tasks an agent is being started on, by id. */
 export const starting = atom<ReadonlySet<string>>(new Set())
+/** The ready tasks picked for one agent. */
+export const selected = atom<readonly TaskRef[]>('selected', [], { persist: 'plugin' })
+/** Why the selection is not what the person last made it. */
+export const selectionNote = atom<string | null>(null)
+/** How the sessions started from the selection ended, until the person puts it away. */
+export const outcomes = atom<readonly Outcome[]>([])
 /** What a start that ended left to say, by task id. */
 export const startNotes = atom<Readonly<Record<string, string>>>({})
 export const openFailure = atom<string | null>(null)
@@ -192,6 +206,7 @@ function clearTasks(): void {
   set(launch, null)
   set(launchFailure, null)
   set(choosing, false)
+  clearSelection()
   clearChanges()
 }
 
@@ -209,7 +224,60 @@ export async function refresh(onlyChanges = false): Promise<void> {
   set(refreshing, false)
   if (!answer.ok) return set(boardFailure, await keep(answer))
   set(boardFailure, null)
-  if (answer.value !== null) set(board, answer.value)
+  if (answer.value === null) return
+  set(board, answer.value)
+  keepReady(answer.value)
+}
+
+/** The ready tasks one can still start: not the ones an agent was started on from here. */
+export function startable(now: Board): TaskItem[] {
+  const started = new Set(now.sessions.flatMap(({ tasks }) => tasks.map(({ ref }) => ref.id)))
+  return now.tasks.filter(({ state, ref }) => state === 'ready' && !started.has(ref.id))
+}
+
+/** Drops selected tasks that cannot be started any more. An Area that was not read this time says nothing. */
+function keepReady(now: Board): void {
+  const before = read(selected)
+  if (before.length === 0) return
+  const ready = new Set(startable(now).map(({ ref }) => ref.id))
+  const unread = new Set(now.areas.filter(({ name }) => now.unread.includes(name)).map(({ areaId }) => areaId))
+  const kept = before.filter(({ id, areaId }) => ready.has(id) || unread.has(areaId) || read(starting).has(id))
+  const gone = before.filter((ref) => !kept.includes(ref)).map(({ id }) => id)
+  if (gone.length > 0) {
+    set(selected, kept)
+    set(selectionNote, `${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} no longer ready, so not selected.`)
+  }
+  void readSelectionLaunch()
+}
+
+/** Selects the tasks, or takes them out when every one is selected. */
+export function toggle(refs: readonly TaskRef[]): void {
+  const ids = new Set(refs.map(({ id }) => id))
+  const before = read(selected)
+  const others = before.filter(({ id }) => !ids.has(id))
+  set(selectionNote, null)
+  if (before.length - others.length === ids.size) return set(selected, others)
+  const added = refs.filter(({ id }) => !before.some((ref) => ref.id === id))
+  const room = MOST_TASKS - before.length
+  set(selected, [...before, ...added.slice(0, room)])
+  if (added.length > room) set(selectionNote, `Select up to ${MOST_TASKS} tasks at a time.`)
+  void readSelectionLaunch()
+}
+
+export function clearSelection(): void {
+  set(selected, [])
+  set(selectionNote, null)
+  set(outcomes, [])
+  set(choosing, false)
+}
+
+/** Finds the project of each Area with a selected task, once. */
+async function readSelectionLaunch(): Promise<void> {
+  const known = read(launch)?.areas ?? {}
+  const areaIds = [...new Set(read(selected).map(({ areaId }) => areaId))].filter((id) => known[id] === undefined)
+  if (areaIds.length === 0) return
+  set(launchFailure, null)
+  await readLaunch(areaIds)
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -323,52 +391,82 @@ async function choose(choice: { areaId: string; projectKey: string } | { agent: 
   set(launchFailure, answer.ok ? null : await keep(answer))
 }
 
+/** Starts the agent on one task, in the project of its Area. */
 export async function start(ref: TaskRef): Promise<void> {
-  const now = read(launch)
-  const projectKey = now?.areas[ref.areaId]?.projectKey ?? null
-  if (now === null || projectKey === null || read(starting).has(ref.id)) return
-  update(starting, (last) => new Set(last).add(ref.id))
-  update(startNotes, ({ [ref.id]: _, ...others }) => others)
+  const projectKey = read(launch)?.areas[ref.areaId]?.projectKey ?? null
+  if (projectKey !== null) await run([{ projectKey, refs: [ref] }])
+}
+
+/** Starts one agent in each project, on the selected tasks that belong there. */
+export async function startSelected(sessions: readonly RunSession[]): Promise<void> {
+  set(outcomes, [])
+  set(selectionNote, null)
+  await run(sessions)
+  if (read(task) === null && read(selected).length === 0) set(tab, 'started')
+}
+
+interface RunSession {
+  readonly projectKey: string
+  readonly refs: readonly TaskRef[]
+}
+
+async function run(sessions: readonly RunSession[]): Promise<void> {
+  const agent = read(launch)?.agent
+  const ids = sessions.flatMap(({ refs }) => refs.map(({ id }) => id))
+  if (agent === undefined || ids.some((id) => read(starting).has(id))) return
+  update(starting, (now) => new Set([...now, ...ids]))
+  update(startNotes, (now) => Object.fromEntries(Object.entries(now).filter(([id]) => !ids.includes(id))))
   set(launchFailure, null)
   set(choosing, false)
   try {
-    await plugin.request('start.run', { ref, projectKey, agent: now.agent }, { timeoutMs: PATIENCE_MS })
-    // The `start.ended` post carries the answer, here and when this request gives up first.
+    await plugin.request('start.run', { agent, sessions }, { timeoutMs: PATIENCE_MS })
+    // The `start.ended` posts carry the answers, here and when this request gives up first.
   } catch (error) {
     if ((error as { code?: string }).code === 'timeout') return
     const message = error instanceof Error ? error.message : String(error)
-    await startEnded(ref.id, { ok: false, code: 'unexpected', message })
+    for (const { refs } of sessions)
+      if (refs.some(({ id }) => read(starting).has(id)))
+        await startEnded(
+          refs.map(({ id }) => id),
+          { ok: false, code: 'unexpected', message }
+        )
   }
 }
 
 let claimTimer: ReturnType<typeof setTimeout> | undefined
-async function startEnded(
-  taskId: string,
-  answer: Answer<{ workspaceId: string; workspaceName: string; agentProblem: string | null }>
-): Promise<void> {
-  update(starting, (now) => new Set([...now].filter((id) => id !== taskId)))
+async function startEnded(taskIds: readonly string[], answer: Answer<StartResult>): Promise<void> {
+  update(starting, (now) => new Set([...now].filter((id) => !taskIds.includes(id))))
   const open = read(task)
+  const here = open !== null && taskIds.includes(open.ref.id)
+  const chosen = read(selected).filter(({ id }) => taskIds.includes(id))
+  if (chosen.length > 0) {
+    const projectKey = read(launch)?.areas[chosen[0]?.areaId ?? '']?.projectKey ?? ''
+    update(outcomes, (now) => [...now, { projectKey, taskIds, answer }])
+  }
   if (answer.ok) {
-    const { agentProblem, ...started } = answer.value
-    if (agentProblem !== null) update(startNotes, (now) => ({ ...now, [taskId]: agentProblem }))
-    if (open?.ref.id === taskId) {
-      set(task, { ...open, started })
+    const { agentProblem, taskIds: given, workspaceId, workspaceName } = answer.value
+    // The ones it left out cannot be started either, and the outcome says why.
+    update(selected, (now) => now.filter(({ id }) => !taskIds.includes(id)))
+    if (agentProblem !== null)
+      update(startNotes, (now) => ({ ...now, ...Object.fromEntries(given.map((id) => [id, agentProblem])) }))
+    if (here && given.includes(open.ref.id)) {
+      set(task, { ...open, started: { workspaceId, workspaceName } })
       clearTimeout(claimTimer)
       claimTimer = setTimeout(() => {
-        if (read(task)?.ref.id === taskId) void readTask(open.ref)
+        if (read(task)?.ref.id === open.ref.id) void readTask(open.ref)
       }, CLAIM_CHECK_MS)
     }
-  } else if (open?.ref.id === taskId) {
+  } else if (here) {
     const failure = await keep(answer)
     // The project is gone from Orca: another can fit now.
     if (failure.code === 'not_found') await readLaunch([open.ref.areaId])
     set(launchFailure, failure)
     if (failure.code === 'not_ready') {
       // The task read again has no Start button to hold the reason.
-      update(startNotes, (now) => ({ ...now, [taskId]: failure.message }))
+      update(startNotes, (now) => ({ ...now, [open.ref.id]: failure.message }))
       await readTask(open.ref)
     }
-  }
+  } else if (answer.code === 'not_found') await readLaunch([...new Set(chosen.map(({ areaId }) => areaId))])
   await refresh()
 }
 
@@ -383,7 +481,7 @@ export const openInBrowser = (url: string): Promise<unknown> => shell.openExtern
 export function setup(ctx: PanelContext): void {
   // A wait the last run of the panel left open does not count for this one.
   waiting = false
-  ctx.subscriptions.push(plugin.on('start.ended', ({ taskId, answer }) => void startEnded(taskId, answer)))
+  ctx.subscriptions.push(plugin.on('start.ended', ({ taskIds, answer }) => void startEnded(taskIds, answer)))
   const timer = setInterval(() => {
     if (!read(ctx.visible)) return
     const open = read(task)

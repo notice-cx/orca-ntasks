@@ -4,8 +4,8 @@ import { Connection } from './connection'
 import { NtasksApi } from './ntasks/api'
 import { NtasksError } from './ntasks/errors'
 import type { Fetch } from './ntasks/http'
-import { NtasksSource, type TaskList } from './ntasks/source'
-import type { Answer, StartedTask } from './protocol'
+import { NtasksSource } from './ntasks/source'
+import type { Answer, StartResult } from './protocol'
 import { SignIn } from './sign-in'
 import { NotReady, Starter } from './starter'
 
@@ -67,15 +67,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  async function startedIn(origin: string, list: TaskList): Promise<StartedTask[]> {
-    const links = await starter.started(origin)
-    const areas = new Map(list.areas.map((area) => [area.areaId, area.name]))
-    return list.tasks.flatMap((task) => {
-      const link = links.get(task.ref.id)
-      return link === undefined ? [] : [{ task, areaName: areas.get(task.ref.areaId) ?? '', ...link }]
-    })
-  }
-
   orca.panels.handle('connection.read', () =>
     answer(async () => {
       if (!orca.host.has('workspace.create')) return { state: 'orca_too_old' as const }
@@ -109,7 +100,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     answer(async () => {
       const { origin, tasks } = await connected()
       const { list, ...read } = await boards.get(tasks, have === null)
-      return read.revision === have ? null : { ...list, ...read, started: await startedIn(origin, list) }
+      return read.revision === have ? null : { ...list, ...read, sessions: await starter.sessions(tasks, origin, list) }
     })
   )
   orca.panels.handle('tasks.search', ({ words }) =>
@@ -119,7 +110,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     answer(async () => {
       const { origin, tasks } = await connected()
       const [task, started] = await Promise.all([tasks.get(ref), starter.started(origin)])
-      return { task, started: started.get(ref.id) ?? null }
+      const { workspaceId, workspaceName } = started.get(ref.id) ?? {}
+      return { task, started: workspaceId && workspaceName ? { workspaceId, workspaceName } : null }
     })
   )
   orca.panels.handle('task.change', ({ ref, change }) =>
@@ -140,12 +132,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       return null
     })
   )
-  orca.panels.handle('start.run', async (input) => {
-    const ended = await answer(async () => {
-      const { origin, tasks } = await connected()
-      return starter.run(tasks, origin, input)
-    })
-    orca.panels.post('start.ended', { taskId: input.ref.id, answer: ended })
+  orca.panels.handle('start.run', async ({ agent, sessions }) => {
+    const ended: Answer<StartResult>[] = []
+    for (const { projectKey, refs } of sessions) {
+      // Orca shows the first workspace that is made, and leaves the person there.
+      const open = !ended.some(({ ok }) => ok)
+      const one = await answer(async () => {
+        const { origin, tasks } = await connected()
+        return starter.run(tasks, origin, { refs, projectKey, agent, open })
+      })
+      orca.panels.post('start.ended', { taskIds: refs.map(({ id }) => id), answer: one })
+      ended.push(one)
+    }
     return ended
   })
   orca.panels.handle('workspace.open', ({ workspaceId }) =>

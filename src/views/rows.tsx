@@ -1,9 +1,9 @@
 /** One task in a list: what it is, its title, a fact or two, and its id last. */
-import { Box, ListItem, Text, type OrcaNode } from 'orca'
-import type { Actor, Epic, TaskItem, TaskState } from '../ntasks/source'
-import { openTask } from '../state'
+import { Box, List, ListItem, read, Text, type OrcaNode } from 'orca'
+import type { Actor, Epic, TaskItem, TaskRef, TaskState } from '../ntasks/source'
+import { openTask, selected, toggle } from '../state'
 import { ASKS, stateWord } from '../words'
-import { ActorMark, KindMark, kindOf, PriorityMark, StateMark } from './marks'
+import { ActorMark, BoxMark, KindMark, kindOf, PriorityMark, StateMark } from './marks'
 import { Done } from './parts'
 
 /** Ntasks allows 512 characters. This many still say which task it is. */
@@ -42,6 +42,39 @@ export const PressRow = ({ mark, title, facts, id, onPress, rowKey = id }: RowPr
   </ListItem>
 )
 
+/** Selects the tasks for one agent. `what` names them to a screen reader. */
+export function Tick({ refs, what }: { refs: readonly TaskRef[]; what: string }) {
+  const picked = read(selected)
+  const on = refs.filter(({ id }) => picked.some((ref) => ref.id === id)).length
+  const all = on === refs.length
+  return (
+    <Box shrink={false}>
+      <List>
+        <ListItem onPress={() => toggle(refs)}>
+          <BoxMark ticked={all ? 'all' : on > 0 ? 'some' : 'empty'} label={`${all ? 'Unselect' : 'Select'} ${what}`} />
+        </ListItem>
+      </List>
+    </Box>
+  )
+}
+
+interface SelectableProps {
+  readonly id: string
+  readonly row: OrcaNode
+  readonly refs: readonly TaskRef[]
+  readonly what: string
+}
+
+/** A pressed row can hold no other button, so the box stands beside it. */
+export const Selectable = ({ id, row, refs, what }: SelectableProps) => (
+  <Box key={id} direction="row" align="start" gap="none">
+    <Box grow>
+      <List>{row}</List>
+    </Box>
+    <Tick refs={refs} what={what} />
+  </Box>
+)
+
 const Fact = ({ children }: { children?: OrcaNode }) => (
   <Text muted size="xs" truncate>
     {children}
@@ -50,10 +83,13 @@ const Fact = ({ children }: { children?: OrcaNode }) => (
 
 const press = (item: Pick<TaskItem, 'ref' | 'title'>) => () => void openTask(item.ref, item.title)
 
-const StateFact = ({ state, started }: { state: TaskState; started: boolean }) => (
+/** Whether an agent was started on a task from here, and whether it was given others with it. */
+type StartedAs = 'alone' | 'together' | null
+
+const StateFact = ({ state, started }: { state: TaskState; started: StartedAs }) => (
   <Box direction="row" gap="xs">
-    <StateMark state={started && state === 'ready' ? 'in_progress' : state} size={12} />
-    <Fact>{stateWord(state, started)}</Fact>
+    <StateMark state={started === 'alone' && state === 'ready' ? 'in_progress' : state} size={12} />
+    <Fact>{started === 'together' && state === 'ready' ? 'In line' : stateWord(state, started !== null)}</Fact>
   </Box>
 )
 
@@ -102,7 +138,7 @@ export const WaitingRow = ({ item }: { item: TaskItem }) =>
   })
 
 /** A task in any state: where it stands, and who has it. */
-export const StateRow = ({ item, started = false }: { item: TaskItem; started?: boolean }) =>
+export const StateRow = ({ item, started = null }: { item: TaskItem; started?: StartedAs }) =>
   PressRow({
     mark: <KindMark kind={kindOf(item)} asks={item.state === 'waiting'} line />,
     title: item.title,

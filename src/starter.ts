@@ -2,9 +2,10 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { matchProject, type Match, type Project } from './match'
 import { NtasksError } from './ntasks/errors'
-import type { NtasksSource, TaskItem, TaskRef } from './ntasks/source'
-import type { StartOptions, StartResult } from './protocol'
+import type { Actor, NtasksSource, TaskItem, TaskList, TaskRef } from './ntasks/source'
+import type { StartedSession, StartOptions, StartResult } from './protocol'
 import { remotesAt } from './repository'
+import { inOrder, MOST_TASKS } from './session'
 
 const CHOICES = 'choices'
 const LINKS = 'started'
@@ -46,28 +47,51 @@ interface OrcaProject {
 interface Link {
   readonly workspaceId: string
   readonly areaId: string
+  readonly agent?: string
 }
 
 export class NotReady extends Error {}
 
 const agentName = (id: string) => AGENTS.find((agent) => agent.id === id)?.name ?? id
+const actor = (id: string | null): Actor | null =>
+  id === null ? null : { name: agentName(id), kind: id === 'claude' || id === 'codex' ? id : 'agent' }
 const areaKey = (origin: string, areaId: string) => `${origin} ${areaId}`
 const taskKey = (origin: string, taskId: string) => `${origin} ${taskId}`
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Why a task cannot be started, for the states other than ready. */
 const WHY_NOT: Record<Exclude<TaskItem['state'], 'ready'>, string> = {
-  open: 'This task is not one to start now, so no agent was started.',
-  waiting: 'This task waits for a person now, so no agent was started.',
-  in_progress: 'Someone is working on this task now, so no agent was started.',
-  blocked: 'This task is not ready to start any more, so no agent was started.',
-  set_aside: 'This task was set aside, so no agent was started.',
-  closed: 'This task is closed now, so no agent was started.'
+  open: 'This task is not one to start now',
+  waiting: 'This task waits for a person now',
+  in_progress: 'Someone is working on this task now',
+  blocked: 'This task is not ready to start any more',
+  set_aside: 'This task was set aside',
+  closed: 'This task is closed now'
+}
+
+/** Sessions with nothing left on the lists that are still shown: what was done last. */
+const FINISHED = 5
+
+interface StartInput {
+  readonly refs: readonly TaskRef[]
+  readonly projectKey: string
+  readonly agent: string
+  /** Shows the workspace in Orca once it is made. */
+  readonly open: boolean
+}
+
+interface Place {
+  readonly workspaceId: string
+  readonly workspaceName: string
+  readonly areaId: string
+  readonly agent: string | null
 }
 
 export class Starter {
-  private readonly running = new Map<string, Promise<StartResult>>()
+  private turn: Promise<unknown> = Promise.resolve()
   private writing: Promise<unknown> = Promise.resolve()
+  /** Started tasks that are closed, by task key, so each is read once. */
+  private readonly closed = new Map<string, TaskItem>()
 
   constructor(private readonly orca: Pick<OrcaWorkerApi, 'host' | 'storage'>) {}
 
@@ -102,51 +126,102 @@ export class Starter {
     )
   }
 
-  /** The workspaces this Orca started tasks in that still exist, by task id. */
-  async started(origin: string): Promise<ReadonlyMap<string, { workspaceId: string; workspaceName: string }>> {
+  /** The workspaces this Orca started tasks in that still exist, by task id, the oldest first. */
+  async started(origin: string): Promise<ReadonlyMap<string, Place>> {
     const links = await this.links()
-    const found = new Map<string, { workspaceId: string; workspaceName: string }>()
+    const found = new Map<string, Place>()
     if (!Object.keys(links).some((key) => key.startsWith(`${origin} `))) return found
     const { workspaces, truncated } = await this.orca.host.call('workspace.list')
     const names = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]))
-    for (const [key, link] of Object.entries(links)) {
-      const name = names.get(link.workspaceId)
+    for (const [key, { workspaceId, areaId, agent }] of Object.entries(links)) {
+      const name = names.get(workspaceId)
       if (name === undefined && !truncated) continue
       if (!key.startsWith(`${origin} `)) continue
       found.set(key.slice(origin.length + 1), {
-        workspaceId: link.workspaceId,
-        workspaceName: name ?? 'Workspace'
+        workspaceId,
+        workspaceName: name ?? 'Workspace',
+        areaId,
+        agent: agent ?? null
       })
     }
     return found
   }
 
-  /** Starts a task once: a second press joins the first, and a started task answers its workspace. */
-  run(source: NtasksSource, origin: string, input: { ref: TaskRef; projectKey: string; agent: string }) {
-    const key = taskKey(origin, input.ref.id)
-    const running = this.running.get(key)
-    if (running !== undefined) return running
-    const start = this.start(source, origin, input).finally(() => this.running.delete(key))
-    this.running.set(key, start)
+  /**
+   * The started tasks by the agent they were given to. A task started alone goes once it is closed.
+   * Tasks started together stay, closed ones too, so it shows how many are done.
+   */
+  async sessions(source: NtasksSource, origin: string, list: TaskList): Promise<StartedSession[]> {
+    const listed = new Map(list.tasks.map((task) => [task.ref.id, task]))
+    const workspaceOf = new Map(list.areas.map((area) => [area.areaId, area.workspaceId]))
+    const groups = new Map<string, { place: Place; refs: TaskRef[] }>()
+    for (const [id, place] of await this.started(origin)) {
+      const workspaceId = workspaceOf.get(place.areaId)
+      if (workspaceId === undefined) continue
+      const group = groups.get(place.workspaceId) ?? { place, refs: [] }
+      group.refs.push({ workspaceId, areaId: place.areaId, id })
+      groups.set(place.workspaceId, group)
+    }
+    let finished = 0
+    const shown = [...groups.values()].reverse().filter(({ refs }) => {
+      if (refs.some(({ id }) => listed.has(id))) return true
+      return refs.length > 1 && ++finished <= FINISHED
+    })
+    const sessions = await Promise.all(
+      shown.map(async ({ place: { workspaceId, workspaceName, agent }, refs }) => {
+        const tasks = await Promise.all(refs.map((ref) => listed.get(ref.id) ?? this.unlisted(source, origin, ref)))
+        return { workspaceId, workspaceName, agent: actor(agent), tasks: tasks.filter((task) => task !== null) }
+      })
+    )
+    return sessions.filter(({ tasks }) => tasks.length > 0)
+  }
+
+  /** A started task the lists leave out. Null when it cannot be read: the rest is still worth showing. */
+  private async unlisted(source: NtasksSource, origin: string, ref: TaskRef): Promise<TaskItem | null> {
+    const key = taskKey(origin, ref.id)
+    const known = this.closed.get(key)
+    if (known !== undefined) return known
+    const task = await source.item(ref).catch((error: unknown) => {
+      if (error instanceof NtasksError && error.code !== 'signed_out') return null
+      throw error
+    })
+    if (task?.state === 'closed') this.closed.set(key, task)
+    return task
+  }
+
+  /** One start at a time. A second press then finds the tasks started, and answers their workspace. */
+  run(source: NtasksSource, origin: string, input: StartInput): Promise<StartResult> {
+    const start = this.turn.then(() => this.start(source, origin, input))
+    this.turn = start.catch(() => undefined)
     return start
   }
 
-  private async start(
-    source: NtasksSource,
-    origin: string,
-    { ref, projectKey, agent }: { ref: TaskRef; projectKey: string; agent: string }
-  ): Promise<StartResult> {
-    const before = (await this.started(origin)).get(ref.id)
-    if (before !== undefined) return { ...before, agentProblem: null }
+  private async start(source: NtasksSource, origin: string, input: StartInput): Promise<StartResult> {
+    const { refs, projectKey, agent } = input
+    if (refs.length === 0 || refs.length > MOST_TASKS)
+      throw new NtasksError('refused', `Choose 1 to ${MOST_TASKS} tasks for one agent.`)
+    const started = await this.started(origin)
+    const before = started.get(refs[0]?.id ?? '')
+    if (before !== undefined && refs.every(({ id }) => started.get(id)?.workspaceId === before.workspaceId)) {
+      const { workspaceId, workspaceName } = before
+      return { workspaceId, workspaceName, taskIds: refs.map(({ id }) => id), skipped: [], agentProblem: null }
+    }
     if (!AGENTS.some((one) => one.id === agent)) throw new NtasksError('refused', 'Choose an agent.')
     const project = (await this.projects()).find((one) => one.key === projectKey)
     if (project === undefined) throw new NtasksError('not_found', 'That project is no longer in Orca. Choose another.')
-    // Read again: the panel may have drawn it a minute ago, and another agent may hold it by now.
-    const task = await source.get(ref)
-    if (task.state !== 'ready') throw new NotReady(WHY_NOT[task.state])
-    await this.choose(origin, { areaId: ref.areaId, projectKey })
+    const { ready, skipped } = await readyNow(source, refs, started)
+    const [first, ...others] = inOrder(ready)
+    if (first === undefined)
+      throw new NotReady(
+        skipped.length === 1
+          ? `${skipped[0]?.why}, so no agent was started.`
+          : `None of these tasks can start now. ${skipped.map(({ id, why }) => `${id}: ${why}.`).join(' ')}`
+      )
+    const tasks = [first, ...others] as const
+    for (const areaId of new Set(tasks.map(({ ref }) => ref.areaId))) await this.choose(origin, { areaId, projectKey })
     await this.choose(origin, { agent })
-    const { workspaceName, agentPrompt } = source.startRecipe(task)
+    const { workspaceName, agentPrompt } = source.startRecipe([first, ...others])
+    const result = { taskIds: tasks.map(({ ref }) => ref.id), skipped, workspaceName }
     const known = new Set((await this.orca.host.call('workspace.list')).workspaces.map((one) => one.id))
     try {
       const { workspaceId } = await this.orca.host.call('workspace.create', {
@@ -155,17 +230,17 @@ export class Starter {
         name: workspaceName,
         agent,
         prompt: agentPrompt,
-        open: true
+        open: input.open
       })
-      await this.link(origin, ref, workspaceId)
-      return { workspaceId, workspaceName, agentProblem: null }
+      await this.link(origin, tasks, workspaceId, agent)
+      return { ...result, workspaceId, agentProblem: null }
     } catch (error) {
       const made = await this.madeBefore(error, known, project.id, workspaceName)
       if (made === null) throw new NtasksError('refused', `Orca did not create a workspace: ${messageOf(error)}`)
-      await this.link(origin, ref, made)
+      await this.link(origin, tasks, made, agent)
       return {
+        ...result,
         workspaceId: made,
-        workspaceName,
         agentProblem: `The workspace is there, but Orca could not start ${agentName(agent)} in it: ${messageOf(error)}`
       }
     }
@@ -214,14 +289,15 @@ export class Starter {
       .sort((a, b) => a.label.localeCompare(b.label))
   }
 
-  private async link(origin: string, ref: TaskRef, workspaceId: string): Promise<void> {
+  private async link(origin: string, tasks: readonly TaskItem[], workspaceId: string, agent: string): Promise<void> {
     const { workspaces, truncated } = await this.orca.host.call('workspace.list')
     const alive = new Set(workspaces.map((workspace) => workspace.id))
-    const kept = Object.entries(await this.links()).filter(([, link]) => truncated || alive.has(link.workspaceId))
-    await this.orca.storage.set(LINKS, {
-      ...Object.fromEntries(kept.map(([key, link]) => [key, { ...link }])),
-      [taskKey(origin, ref.id)]: { workspaceId, areaId: ref.areaId }
-    })
+    const own = tasks.map(({ ref }) => [taskKey(origin, ref.id), { workspaceId, areaId: ref.areaId, agent }] as const)
+    const again = new Set(own.map(([key]) => key))
+    const kept = Object.entries(await this.links()).filter(
+      ([key, link]) => !again.has(key) && (truncated || alive.has(link.workspaceId))
+    )
+    await this.orca.storage.set(LINKS, Object.fromEntries([...kept.map(([key, link]) => [key, { ...link }]), ...own]))
   }
 
   /** One change at a time, so two made together are both kept. */
@@ -258,4 +334,22 @@ async function match(source: NtasksSource, areaId: string, projects: readonly Pr
     throw error
   })
   return matchProject({ name: area.name, key: area.key, shipped }, projects)
+}
+
+/** Reads the tasks again: the panel may have drawn them a minute ago, and another agent may hold one by now. */
+async function readyNow(source: NtasksSource, refs: readonly TaskRef[], started: ReadonlyMap<string, Place>) {
+  const read = await Promise.all(
+    refs.map(async (ref) => {
+      const { id } = ref
+      const place = started.get(id)
+      if (place !== undefined) return { id, why: `It was started before, in ${place.workspaceName}` }
+      const task = await source.item(ref)
+      if (task === null) return { id, why: 'It is gone, or in an Area Orca may not read' }
+      return task.state === 'ready' ? task : { id, why: WHY_NOT[task.state] }
+    })
+  )
+  return {
+    ready: read.filter((one) => 'ref' in one),
+    skipped: read.filter((one) => 'why' in one)
+  }
 }

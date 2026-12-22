@@ -20,14 +20,16 @@ import {
   update,
   type OrcaNode
 } from 'orca'
-import type { Epic, TaskArea, TaskItem } from '../ntasks/source'
-import type { Board } from '../protocol'
+import type { TaskArea, TaskItem } from '../ntasks/source'
+import type { Board, StartedSession } from '../protocol'
 import {
   ALL_AREAS,
   area,
   board,
   boardFailure,
   found,
+  openFailure,
+  openWorkspace,
   pickedArea,
   refresh,
   refreshing,
@@ -35,16 +37,18 @@ import {
   searchFailure,
   showConnection,
   shown,
+  startable,
   tab,
   type,
   words,
   type Tab as TabName
 } from '../state'
 import { count } from '../words'
-import { AreaMark, StateSymbol, type StateMarkName } from './marks'
-import { Problem, Quiet } from './parts'
+import { Outcomes, StartSelected } from './launch'
+import { ActorMark, AreaMark, StateSymbol, type StateMarkName } from './marks'
+import { Done, Problem, Quiet } from './parts'
 import { MOST_ROWS, PAGE, share } from './room'
-import { EpicRow, ReadyRow, StateRow, WaitingRow } from './rows'
+import { EpicRow, ReadyRow, Selectable, StateRow, Tick, WaitingRow } from './rows'
 
 const TABS: Record<TabName, { label: string; mark: StateMarkName; empty: { title: string; note: string } }> = {
   ready: {
@@ -64,72 +68,89 @@ const TABS: Record<TabName, { label: string; mark: StateMarkName; empty: { title
   }
 }
 
-/** The tasks of a tab. One already started here is under Started, not to be started again. */
-function listed(now: Board, name: 'ready' | 'waiting'): TaskItem[] {
-  const started = new Set(now.started.map(({ task }) => task.ref.id))
-  return now.tasks.filter((item) => item.state === name && !(name === 'ready' && started.has(item.ref.id)))
-}
+const listed = (now: Board, name: 'ready' | 'waiting'): TaskItem[] =>
+  name === 'ready' ? startable(now) : now.tasks.filter((item) => item.state === name)
+
+/** Started tasks not closed yet. */
+const underWay = ({ tasks }: StartedSession) => tasks.filter(({ state }) => state !== 'closed')
 
 /** An epic takes one row among its Area's tasks once two of its tasks are ready. */
 const EPIC_FROM = 2
 
-type Entry =
-  | { readonly kind: 'task'; readonly item: TaskItem; readonly priority: number; readonly next: boolean }
-  | {
-      readonly kind: 'epic'
-      readonly epic: Epic
-      readonly ready: number
-      readonly priority: number
-      readonly next: false
-    }
+interface Entry {
+  readonly priority: number
+  readonly next: boolean
+  readonly row: OrcaNode
+}
 
-function entriesOf(now: Board, name: 'ready' | 'waiting', { areaId }: TaskArea): Entry[] {
-  const tasks = listed(now, name).filter((item) => item.ref.areaId === areaId)
-  const entries = tasks.map((item): Entry => ({ kind: 'task', item, priority: item.priority, next: item.next }))
-  if (name === 'waiting') return entries
+function readyEntries(now: Board, tasks: readonly TaskItem[], areaId: string): Entry[] {
+  const titles = new Map(now.epics.map((epic) => [epic.ref.id, epic.title]))
+  const entries = tasks.map((item): Entry => ({
+    priority: item.priority,
+    next: item.next,
+    row: Selectable({
+      id: item.ref.id,
+      row: ReadyRow({ item, epic: titles.get(item.parent ?? '') }),
+      refs: [item.ref],
+      what: item.title
+    })
+  }))
   for (const epic of now.epics.filter((one) => one.ref.areaId === areaId)) {
-    const ready = tasks.filter((item) => item.parent === epic.ref.id).length
-    if (ready < EPIC_FROM) continue
+    const own = tasks.filter((item) => item.parent === epic.ref.id)
+    if (own.length < EPIC_FROM) continue
     const at = entries.findIndex((one) => !one.next && one.priority >= epic.priority)
     entries.splice(at === -1 ? entries.length : at, 0, {
-      kind: 'epic',
-      epic,
-      ready,
       priority: epic.priority,
-      next: false
+      next: false,
+      row: Selectable({
+        id: epic.ref.id,
+        row: EpicRow({ epic, ready: own.length }),
+        refs: own.map(({ ref }) => ref),
+        what: `the ${own.length} ready tasks of ${epic.title}`
+      })
     })
   }
   return entries
 }
 
-interface AreaGroupProps {
-  readonly now: Board
+interface AreaRows {
   readonly one: TaskArea
+  readonly tasks: readonly TaskItem[]
+  readonly rows: readonly OrcaNode[]
+}
+
+function areaRows(now: Board, one: TaskArea, name: 'ready' | 'waiting'): AreaRows {
+  const tasks = listed(now, name).filter((item) => item.ref.areaId === one.areaId)
+  const rows =
+    name === 'ready'
+      ? readyEntries(now, tasks, one.areaId).map(({ row }) => row)
+      : tasks.map((item) => WaitingRow({ item }))
+  return { one, tasks, rows }
+}
+
+interface AreaGroupProps extends AreaRows {
   readonly name: 'ready' | 'waiting'
-  readonly entries: readonly Entry[]
   readonly visible: number
   /** How many more rows Orca has room for. */
   readonly room: number
 }
 
-function AreaGroup({ now, one, name, entries, visible, room }: AreaGroupProps) {
-  const more = entries.length - visible
+function AreaGroup({ one, tasks, rows, name, visible, room }: AreaGroupProps) {
+  const more = rows.length - visible
   const next = Math.min(more, PAGE * 4, room)
-  const epics = new Map(now.epics.map((epic) => [epic.ref.id, epic.title]))
   return (
     <Stack gap="xs">
-      <AreaHeading one={one} count={entries.filter((entry) => entry.kind === 'task').length} />
-      <List label={one.name}>
-        {entries
-          .slice(0, visible)
-          .map((entry) =>
-            entry.kind === 'epic'
-              ? EpicRow(entry)
-              : name === 'waiting'
-                ? WaitingRow(entry)
-                : ReadyRow({ item: entry.item, epic: epics.get(entry.item.parent ?? '') })
-          )}
-      </List>
+      <Box direction="row" justify="between">
+        <AreaHeading one={one} count={tasks.length} />
+        {name === 'ready' && tasks.length > 1 ? (
+          <Tick refs={tasks.map(({ ref }) => ref)} what={`every ready task in ${one.name}`} />
+        ) : null}
+      </Box>
+      {name === 'ready' ? (
+        <Box gap="none">{rows.slice(0, visible)}</Box>
+      ) : (
+        <List label={one.name}>{rows.slice(0, visible)}</List>
+      )}
       {next > 0 ? (
         <Row>
           <Button
@@ -160,29 +181,67 @@ const AreaHeading = ({ one, count }: { one: TaskArea; count: number }) => (
   </Box>
 )
 
+/** Tasks one agent was given together: who has them, how many are done, and their workspace. */
+const SessionGroup = ({ one: { workspaceId, workspaceName, agent, tasks } }: { one: StartedSession }) => (
+  <Box key={workspaceId} border radius="lg" background="card" paddingY="xs">
+    <Box direction="row" gap="sm" justify="between" paddingX="sm">
+      <Box direction="row" gap="sm">
+        {agent === null ? null : <ActorMark actor={agent} />}
+        <Heading level={2}>{agent?.name ?? 'Agent'}</Heading>
+        <Done done={tasks.filter(({ state }) => state === 'closed').length} total={tasks.length} />
+      </Box>
+      <IconButton
+        icon="branch"
+        label={`Open the workspace ${workspaceName}`}
+        size="sm"
+        variant="ghost"
+        onPress={() => void openWorkspace(workspaceId)}
+      />
+    </Box>
+    <List label={`Tasks of ${workspaceName}`}>{tasks.map((item) => StateRow({ item, started: 'together' }))}</List>
+  </Box>
+)
+
+function Started({ sessions }: { sessions: readonly StartedSession[] }) {
+  const problem = read(openFailure)
+  if (sessions.length === 0) return <Empty name="started" />
+  let rows = 0
+  const fits = sessions.filter(({ tasks }) => (rows += tasks.length + 1) <= MOST_ROWS)
+  return (
+    <Stack gap="sm">
+      {problem === null ? null : <Problem message={`Orca could not open the workspace: ${problem}`} />}
+      {fits.map((one) =>
+        one.tasks.length > 1 ? (
+          SessionGroup({ one })
+        ) : (
+          <List key={one.workspaceId} label={one.workspaceName}>
+            {one.tasks.map((item) => StateRow({ item, started: 'alone' }))}
+          </List>
+        )
+      )}
+      {fits.length === sessions.length ? null : (
+        <Text muted size="xs">{`${sessions.length - fits.length} older ones are not shown.`}</Text>
+      )}
+    </Stack>
+  )
+}
+
 const Empty = ({ name }: { name: TabName }) => (
   <Quiet mark={<StateSymbol name={name === 'waiting' ? 'done' : TABS[name].mark} size={24} />} {...TABS[name].empty} />
 )
 
 function TabContent({ now, name }: { now: Board; name: TabName }) {
   const picked = read(pickedArea)
-  const areas = now.areas.filter((one) => picked === ALL_AREAS || one.areaId === picked)
-  if (name === 'started') {
-    const rows = now.started.filter(({ task }) => picked === ALL_AREAS || task.ref.areaId === picked)
-    if (rows.length === 0) return <Empty name={name} />
-    return (
-      <List label="Started from this Orca">
-        {rows.slice(0, MOST_ROWS).map(({ task }) => StateRow({ item: task, started: true }))}
-      </List>
-    )
-  }
-  const groups = areas
-    .map((one) => ({ one, entries: entriesOf(now, name, one) }))
-    .filter(({ entries }) => entries.length > 0)
+  const here = (item: TaskItem) => picked === ALL_AREAS || item.ref.areaId === picked
+  if (name === 'started') return <Started sessions={now.sessions.filter(({ tasks }) => tasks.some(here))} />
+  const groups = now.areas
+    .filter((one) => picked === ALL_AREAS || one.areaId === picked)
+    .map((one) => areaRows(now, one, name))
+    .filter(({ rows }) => rows.length > 0)
   if (groups.length === 0) return <Empty name={name} />
   const opened = read(shown)
   const { rows, left } = share(
-    groups.map(({ one, entries }) => ({ rows: entries.length, wanted: opened[`${name} ${one.areaId}`] ?? 0 }))
+    groups.map((group) => ({ rows: group.rows.length, wanted: opened[`${name} ${group.one.areaId}`] ?? 0 }))
   )
   const hidden = rows.filter((visible) => visible === 0).length
   return (
@@ -190,7 +249,7 @@ function TabContent({ now, name }: { now: Board; name: TabName }) {
       {groups.map((group, index) => {
         const visible = rows[index] ?? 0
         return visible === 0 ? null : (
-          <AreaGroup key={group.one.areaId} now={now} {...group} name={name} visible={visible} room={left} />
+          <AreaGroup key={group.one.areaId} {...group} name={name} visible={visible} room={left} />
         )
       })}
       {hidden === 0 ? null : <Text muted>{`${count(hidden, 'more Area')}. Pick one above to see its tasks.`}</Text>}
@@ -199,6 +258,8 @@ function TabContent({ now, name }: { now: Board; name: TabName }) {
 }
 
 function Found() {
+  const listedNow = read(board)
+  const ready = new Set(listedNow === null ? [] : startable(listedNow).map(({ ref }) => ref.id))
   const failure = read(searchFailure)
   if (failure !== null) return <Problem message={failure.message} />
   const now = read(found)
@@ -209,7 +270,15 @@ function Found() {
     return <Quiet mark={<StateSymbol name="parked" size={24} />} title={`No tasks match “${now.words}”`} />
   return (
     <Stack gap="sm">
-      <List label="Search results">{tasks.map((item) => StateRow({ item }))}</List>
+      <Box gap="none">
+        {tasks.map((item) =>
+          ready.has(item.ref.id) ? (
+            Selectable({ id: item.ref.id, row: StateRow({ item }), refs: [item.ref], what: item.title })
+          ) : (
+            <List key={item.ref.id}>{StateRow({ item })}</List>
+          )
+        )}
+      </Box>
       {now.total > now.tasks.length ? (
         <Text muted size="xs">
           {now.tasks.length} of {now.total} results. Add a word to narrow them.
@@ -268,7 +337,7 @@ function Lists({ now }: { now: Board }) {
   const counts: Record<TabName, number> = {
     ready: listed(now, 'ready').filter(here).length,
     waiting: listed(now, 'waiting').filter(here).length,
-    started: now.started.filter(({ task }) => here(task)).length
+    started: now.sessions.flatMap(underWay).filter(here).length
   }
   return (
     <Toolbar label="Lists of tasks">
@@ -363,8 +432,9 @@ export function TasksView() {
     <Box height="100%" gap="md">
       <Top now={now} />
       {lists ? <Lists now={now} /> : null}
-      <Box grow scroll="y" minHeight={0} gap="md">
+      <Box grow scroll="y" minHeight={0} gap="md" padding="xs">
         <BoardFailure now={now} />
+        <Outcomes />
         {now !== null && now.unread.length > 0 ? (
           <Callout tone="warning" icon="warning">
             <Text>Could not load {now.unread.join(', ')}. Refresh to try again.</Text>
@@ -372,6 +442,7 @@ export function TasksView() {
         ) : null}
         <Body now={now} />
       </Box>
+      {now === null ? null : <StartSelected now={now} />}
     </Box>
   )
 }

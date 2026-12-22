@@ -1,6 +1,6 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
 import * as panelModule from './panel'
-import { ADDRESS, board, codex, connected, decision, detail, ok, reading, results, startOptions, unclear } from './testing/sample'
+import { ADDRESS, board, claude, codex, connected, decision, detail, ok, reading, results, startOptions, together, unclear } from './testing/sample'
 
 let panel: TestPanel | undefined
 afterEach(() => {
@@ -22,6 +22,8 @@ const open = (requests: Requests = {}) =>
       }
     })
   })
+const made = (taskIds: string[], agentProblem: string | null = null, skipped: { id: string; why: string }[] = []) =>
+  ok({ taskIds, skipped, workspaceId: 'ws-2', workspaceName: 'made', agentProblem })
 const asked = (name: string) =>
   (panel?.host.callsOf('plugin.request') as { name: string; input: unknown }[]).filter((call) => call.name === name)
 
@@ -42,17 +44,20 @@ test('lists ready tasks by Area, and the ones waiting for the person', async () 
 
 test('one press starts the agent in the project that fits, then offers its workspace', async () => {
   panel = await open({
-    'start.run': ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: null }),
+    'start.run': [],
     'workspace.open': ok(null)
   })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
   assert.equal(panel.find({ type: 'Select' }), null)
   assert.equal(asked('start.run').length, 0)
   await panel.press({ text: 'Start Claude Code in recipes' })
-  assert.deepEqual(asked('start.run')[0]?.input, { ref: detail.ref, projectKey: 'local recipes', agent: 'claude' })
+  assert.deepEqual(asked('start.run')[0]?.input, {
+    agent: 'claude',
+    sessions: [{ projectKey: 'local recipes', refs: [detail.ref] }]
+  })
   await panel.post('start.ended', {
-    taskId: detail.ref.id,
-    answer: ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: 'Orca could not start Claude Code.' })
+    taskIds: [detail.ref.id],
+    answer: made(['rcp-a1b2'], 'Orca could not start Claude Code.')
   })
   assert.ok(panel.find({ text: /could not start Claude Code/ }))
   assert.equal(panel.find({ text: /^Start Claude Code/ }), null)
@@ -92,12 +97,12 @@ test('asks for the project when it cannot tell, once, with the likely ones first
 })
 
 test('a start that failed says why, and can be pressed again', async () => {
-  panel = await open({ 'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null }) })
+  panel = await open({ 'start.run': [] })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
   await panel.press({ text: 'Start Claude Code in recipes' })
   assert.equal(panel.find({ text: 'Start Claude Code in recipes' }), null)
   await panel.post('start.ended', {
-    taskId: detail.ref.id,
+    taskIds: [detail.ref.id],
     answer: { ok: false, code: 'refused', message: 'Orca did not create a workspace: no disk space.' }
   })
   assert.ok(panel.find({ text: /no disk space/ }))
@@ -109,13 +114,13 @@ test('says why when someone else took the task first', async () => {
   panel = await open({
     'tasks.get': () =>
       ok({ task: taken ? { ...detail, state: 'in_progress', assignee: codex } : detail, started: null }) as never,
-    'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null })
+    'start.run': []
   })
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
   await panel.press({ text: 'Start Claude Code in recipes' })
   taken = true
   const message = 'Someone is working on this task now, so no agent was started.'
-  await panel.post('start.ended', { taskId: detail.ref.id, answer: { ok: false, code: 'not_ready', message } })
+  await panel.post('start.ended', { taskIds: [detail.ref.id], answer: { ok: false, code: 'not_ready', message } })
   assert.ok(panel.find({ text: message }))
   assert.ok(panel.find({ text: 'In progress' }))
   assert.equal(panel.find({ role: 'button', text: 'Start Claude Code in recipes' }), null)
@@ -141,10 +146,112 @@ test('a row says in words what its symbols show', async () => {
     assert.ok(panel.find({ role: 'button', text: words }))
 })
 
+test('tasks with the same title each keep their row', async () => {
+  const [first] = board.tasks
+  const twins = ['rcp-1', 'rcp-2'].map((id) => ({ ...first!, ref: { ...first!.ref, id } }))
+  panel = await open({ 'tasks.list': ok({ ...board, tasks: twins, epics: [], sessions: [] }) })
+  assert.ok(panel.find({ role: 'button', text: /rcp-1/ }))
+  assert.ok(panel.find({ role: 'button', text: /rcp-2/ }))
+})
+
 test('acceptance written as a checklist says which points are done', async () => {
   panel = await open()
   await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
   assert.ok(panel.find({ text: '1 of 3' }))
+})
+
+const select = async (...titles: RegExp[]) => {
+  for (const text of titles) await panel?.press({ role: 'button', text })
+}
+
+test('selected tasks start one agent, urgent ones first, and pressing a row still opens it', async () => {
+  panel = await open({ 'start.run': [] })
+  assert.equal(panel.find({ text: /selected$/ }), null)
+  await select(/^Select Keep the screen/, /^Select Shrink/, /^Select Stop the shopping/)
+  await panel.press({ role: 'button', text: /^Task ?Shrink the recipe card images/ })
+  await panel.press({ text: /← Tasks/ })
+  await panel.press({ role: 'button', text: /For you/ })
+  assert.ok(panel.find({ text: '3 tasks selected' }))
+  await panel.press({ text: 'Start Claude Code in recipes' })
+  const { sessions } = asked('start.run')[0]?.input as { sessions: { projectKey: string; refs: { id: string }[] }[] }
+  assert.deepEqual(sessions.map(({ projectKey, refs }) => [projectKey, refs.map(({ id }) => id)]), [
+    ['local recipes', ['rcp-a1b2', 'rcp-c3d4', 'rcp-k1m2']]
+  ])
+})
+
+test('an Area and an epic select their ready tasks, up to ten, and Clear lets go of all', async () => {
+  const many = board.tasks.concat(
+    Array.from({ length: 9 }, (_, index) => ({ ...detail, ref: { ...detail.ref, id: `rcp-${index}` } }))
+  )
+  panel = await open({ 'tasks.list': ok({ ...board, tasks: many }) })
+  await select(/^Select the 2 ready tasks of Plan the spring garden/)
+  assert.ok(panel.find({ text: '2 tasks selected' }))
+  await select(/^Select every ready task in Recipes/)
+  assert.ok(panel.find({ text: '10 tasks selected' }))
+  assert.ok(panel.find({ text: 'Select up to 10 tasks at a time.' }))
+  await panel.press({ text: 'Clear' })
+  assert.equal(panel.find({ text: /tasks selected/ }), null)
+})
+
+test('tasks of two projects start two agents, never one', async () => {
+  panel = await open({ 'start.run': [] })
+  await select(/^Select Shrink/, /^Select Keep the screen/, /^Select Import a seed list/)
+  await panel.press({ text: 'Start 2 agents' })
+  const { sessions } = asked('start.run')[0]?.input as { sessions: { projectKey: string; refs: unknown[] }[] }
+  assert.deepEqual(sessions.map(({ projectKey, refs }) => [projectKey, refs.length]), [
+    ['local recipes', 2],
+    ['local garden', 1]
+  ])
+})
+
+test('a selected task that stops being ready is let go, and the panel says so', async () => {
+  let tasks = board.tasks
+  panel = await open({ 'tasks.list': () => ok({ ...board, tasks }) as never })
+  await select(/^Select Shrink/, /^Select Keep the screen/)
+  tasks = tasks.map((task) => (task.ref.id === 'rcp-a1b2' ? { ...task, state: 'in_progress', assignee: codex } : task))
+  await panel.press({ label: 'Refresh' })
+  assert.ok(panel.find({ text: '1 task selected' }))
+  assert.ok(panel.find({ text: 'rcp-a1b2 is no longer ready, so not selected.' }))
+})
+
+test('warns about an open task that comes first and is not selected', async () => {
+  const tasks = board.tasks.map((task) => (task.ref.id === 'rcp-k1m2' ? { ...task, after: ['rcp-n3p4'] } : task))
+  panel = await open({ 'tasks.list': ok({ ...board, tasks }) })
+  await select(/^Select Keep the screen/)
+  assert.ok(panel.find({ text: 'rcp-k1m2 comes after rcp-n3p4, which is still open.' }))
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code in recipes' })?.disabled, false)
+  await select(/^Select Scale the ingredients/)
+  assert.equal(panel.find({ text: /comes after/ }), null)
+})
+
+test('a start that fails partway names the tasks and the workspace that exist', async () => {
+  panel = await open({ 'start.run': [] })
+  await select(/^Select Shrink/, /^Select Stop the shopping/, /^Select Import a seed list/)
+  await panel.press({ text: 'Start 2 agents' })
+  const why = 'Someone is working on this task now'
+  await panel.post('start.ended', {
+    taskIds: ['rcp-a1b2', 'rcp-c3d4'],
+    answer: made(['rcp-a1b2'], null, [{ id: 'rcp-c3d4', why }])
+  })
+  await panel.post('start.ended', {
+    taskIds: ['gdn-c3d4'],
+    answer: { ok: false, code: 'refused', message: 'Orca did not create a workspace: no space left.' }
+  })
+  assert.ok(panel.find({ text: 'Started rcp-a1b2 in the workspace made.' }))
+  assert.ok(panel.find({ text: `Left out rcp-c3d4: ${why}.` }))
+  assert.ok(panel.find({ text: /Not started in garden-planner: gdn-c3d4\. .*no space left/ }))
+  // What was not started stays selected, to be tried again.
+  assert.ok(panel.find({ text: '1 task selected' }))
+})
+
+test('tasks started together are one group that says how many are done', async () => {
+  panel = await open({ 'tasks.list': ok(together), 'workspace.open': ok(null) })
+  assert.equal(panel.find({ role: 'button', text: /^Select Keep the screen/ }), null)
+  await panel.press({ role: 'button', text: /Started/ })
+  assert.ok(panel.find({ text: '1 of 4' }))
+  assert.ok(panel.find({ role: 'button', text: /Fix the broken recipe share link.*Closed/ }))
+  await panel.press({ label: /Open the workspace rcp-h1j2-and-3-more/ })
+  assert.deepEqual(asked('workspace.open')[0]?.input, { workspaceId: 'ws-5' })
 })
 
 const SIGNING_IN = ok({ state: 'signing_in', address: ADDRESS, url: `${ADDRESS}/approve` })
@@ -209,7 +316,7 @@ test('a started task says it is not claimed yet, and leaves the ready list', asy
   assert.ok(ready)
   const started = { workspaceId: 'ws-2', workspaceName: 'rcp-a1b2' }
   panel = await open({
-    'tasks.list': ok({ ...board, started: [{ task: ready, areaName: 'Recipes', ...started }] }),
+    'tasks.list': ok({ ...board, sessions: [{ ...started, agent: claude, tasks: [ready] }] }),
     'tasks.get': ok({ task: detail, started })
   })
   assert.equal(panel.find({ role: 'button', text: /Shrink the recipe card images/ }), null)
