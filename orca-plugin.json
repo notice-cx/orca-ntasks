@@ -24,9 +24,9 @@
         "id": "ntasks",
         "title": "Ntasks",
         "icon": {
-          "path": "M0 0H354V394H0Z M100 0L237 137V0Z M117 137V257H237V137Z M117 257V394H254Z",
-          "viewBox": "0 0 354 394",
-          "mode": "fill"
+          "path": "M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5z M9 16V8l6 8V8",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
         },
         "entry": "src/panel.tsx",
         "ui": "components"
