@@ -1,0 +1,149 @@
+import { afterEach, assert, mockHost, mount, test, type TestPanel } from 'orca/testing'
+import * as panelModule from './panel'
+import { ADDRESS, board, connected, decision, detail, ok, startOptions } from './testing/sample'
+
+let panel: TestPanel | undefined
+afterEach(() => {
+  assert.deepEqual([panel?.errors, panel?.warnings, panel?.refusals], [[], [], []])
+  return panel?.unmount()
+})
+
+type Requests = NonNullable<NonNullable<Parameters<typeof mockHost>[0]>['requests']>
+const open = (requests: Requests = {}) =>
+  mount(panelModule, {
+    host: mockHost({
+      results: { 'shell.openExternal': { opened: true } },
+      requests: {
+        'connection.read': connected,
+        'tasks.list': ok(board),
+        'tasks.get': ok({ task: detail, started: null }),
+        'start.options': ok(startOptions),
+        ...requests
+      }
+    })
+  })
+const asked = (name: string) =>
+  (panel?.host.callsOf('plugin.request') as { name: string; input: unknown }[]).filter((call) => call.name === name)
+
+test('lists ready tasks by Area, and the ones waiting for the person', async () => {
+  panel = await open()
+  assert.ok(panel.find({ text: 'Recipes', role: 'heading' }))
+  assert.ok(panel.find({ role: 'button', text: /Shrink the recipe card images/ }))
+  assert.equal(panel.find({ text: /Sort saved recipes/ }), null)
+  await panel.press({ text: 'Show 1 more' })
+  assert.ok(panel.find({ role: 'button', text: /Sort saved recipes/ }))
+  await panel.select({ type: 'Tabs' }, 'waiting')
+  assert.ok(panel.find({ role: 'button', text: /Approve sending the weekly recipe email/ }))
+  assert.equal(panel.find({ text: /Shrink the recipe card images/ }), null)
+  await panel.select({ label: 'Area' }, 'garden')
+  assert.equal(panel.find({ text: /weekly recipe email/ }), null)
+  assert.ok(panel.find({ role: 'button', text: /Order the spring seeds/ }))
+})
+
+test('starts an agent only when Start is pressed, then offers its workspace', async () => {
+  panel = await open({
+    'start.run': ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: null }),
+    'workspace.open': ok(null)
+  })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  assert.equal(panel.valueOf({ label: 'Project', type: 'Select' }), 'local recipes')
+  assert.equal(asked('start.run').length, 0)
+  await panel.select({ label: 'Agent' }, 'codex')
+  await panel.press({ text: 'Start Codex' })
+  assert.deepEqual(asked('start.run')[0]?.input, { ref: detail.ref, projectKey: 'local recipes', agent: 'codex' })
+  await panel.post('start.ended', {
+    taskId: detail.ref.id,
+    answer: ok({ workspaceId: 'ws-2', workspaceName: 'rcp-a1b2', agentProblem: 'Orca could not start Codex.' })
+  })
+  assert.ok(panel.find({ text: /could not start Codex/ }))
+  assert.equal(panel.find({ text: 'Start Codex' }), null)
+  await panel.press({ text: 'Open workspace' })
+  assert.deepEqual(asked('workspace.open')[0]?.input, { workspaceId: 'ws-2' })
+})
+
+test('Start waits for a project when the Area has none yet', async () => {
+  panel = await open({ 'start.options': ok({ ...startOptions, projectKey: null }) })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, true)
+  await panel.select({ label: 'Project', type: 'Select' }, 'local garden')
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, false)
+})
+
+test('a start that failed says why, and can be pressed again', async () => {
+  panel = await open({ 'start.run': ok({ workspaceId: '', workspaceName: '', agentProblem: null }) })
+  await panel.press({ role: 'button', text: /Shrink the recipe card images/ })
+  await panel.press({ text: 'Start Claude Code' })
+  assert.equal(panel.find({ text: 'Start Claude Code' }), null)
+  await panel.post('start.ended', {
+    taskId: detail.ref.id,
+    answer: { ok: false, code: 'refused', message: 'Orca did not create a workspace: no disk space.' }
+  })
+  assert.ok(panel.find({ text: /no disk space/ }))
+  assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' })?.disabled, false)
+})
+
+test('a task waiting for the person is answered in Ntasks, not started', async () => {
+  panel = await open({ 'tasks.get': ok({ task: decision, started: null }) })
+  await panel.select({ type: 'Tabs' }, 'waiting')
+  await panel.press({ role: 'button', text: /Pick the new recipe page layout/ })
+  assert.equal(panel.find({ label: 'Agent' }), null)
+  await panel.press({ text: 'Answer in Ntasks' })
+  assert.deepEqual(panel.host.callsOf('shell.openExternal'), [{ url: `${ADDRESS}/rcp-b7c8` }])
+})
+
+const SIGNING_IN = ok({ state: 'signing_in', address: ADDRESS, url: `${ADDRESS}/approve` })
+
+test('connects in two presses, the second of which opens the browser', async () => {
+  let state: unknown = ok({ state: 'not_connected', address: '' })
+  panel = await open({
+    'connection.read': () => state as never,
+    'signIn.start': () => {
+      state = SIGNING_IN
+      return ok({ url: `${ADDRESS}/approve` }) as never
+    },
+    // The kit waits for every open request, so this one cannot stay open as the worker's does.
+    'signIn.wait': { ok: false, code: 'unexpected', message: '' }
+  })
+  await panel.type({ label: 'Ntasks address', type: 'Input' }, 'ntasks.example.com')
+  await panel.press({ text: 'Continue' })
+  assert.deepEqual(asked('signIn.start')[0]?.input, { address: 'ntasks.example.com' })
+  await panel.press({ text: 'Open ntasks.example.com' })
+  assert.deepEqual(panel.host.callsOf('shell.openExternal'), [{ url: `${ADDRESS}/approve` }])
+})
+
+test('shows the tasks once the sign-in is approved', async () => {
+  let state: unknown = SIGNING_IN
+  panel = await open({
+    'connection.read': () => state as never,
+    'signIn.wait': () => {
+      state = connected
+      return ok({ state: 'connected' }) as never
+    }
+  })
+  assert.ok(panel.find({ text: 'Recipes', role: 'heading' }))
+})
+
+test('a sign-in that ends while the panel is open leads back to signing in', async () => {
+  let ended = false
+  panel = await open({
+    'connection.read': () => (ended ? ok({ state: 'signed_out', address: ADDRESS }) : connected) as never,
+    'tasks.list': () =>
+      (ended ? { ok: false, code: 'signed_out', message: 'Your sign-in to Ntasks ended.' } : ok(board)) as never
+  })
+  ended = true
+  await panel.press({ label: 'Refresh' })
+  assert.ok(panel.find({ text: 'Your sign-in ended' }))
+  assert.equal(panel.valueOf({ label: 'Ntasks address', type: 'Input' }), ADDRESS)
+})
+
+test('keeps the last tasks on screen when Ntasks stops answering', async () => {
+  let offline = false
+  panel = await open({
+    'tasks.list': () =>
+      (offline ? { ok: false, code: 'offline', message: 'ntasks.example.com did not answer.' } : ok(board)) as never
+  })
+  offline = true
+  await panel.press({ label: 'Refresh' })
+  assert.ok(panel.find({ text: /did not answer/ }))
+  assert.ok(panel.find({ role: 'button', text: /Shrink the recipe card images/ }))
+})

@@ -1,0 +1,43 @@
+{
+  "manifestVersion": 2,
+  "id": "ntasks",
+  "name": "Ntasks",
+  "version": "0.1.0",
+  "description": "See the tasks you share with your AI agents in Orca's sidebar, and start an agent on one with a press. Works with your own Ntasks, the open-source task list for people and AI agents.",
+  "author": {
+    "name": "Notice",
+    "url": "https://www.notice.cx/"
+  },
+  "repository": "https://github.com/notice-cx/orca-ntasks",
+  "homepage": "https://ntasks.notice.cx/",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "ntasks",
+        "title": "Ntasks",
+        "icon": {
+          "path": "M0 0H354V394H0Z M100 0L237 137V0Z M117 137V257H237V137Z M117 257V394H254Z",
+          "viewBox": "0 0 354 394",
+          "mode": "fill"
+        },
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "secrets:own" },
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:launch" },
+    { "kind": "workspace:write" }
+  ]
+}

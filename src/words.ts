@@ -1,0 +1,31 @@
+/** The words the panel uses for what Ntasks stores as codes. */
+import type { Ask, TaskItem, TaskState } from './ntasks/source'
+
+const PRIORITIES = ['Top', 'High', 'Normal', 'Low', 'Lowest']
+export const priorityName = (priority: number) => PRIORITIES[priority] ?? 'Normal'
+
+export const STATES: Record<TaskState, string> = {
+  open: 'Open',
+  ready: 'Ready to start',
+  waiting: 'Waiting for you',
+  in_progress: 'In progress',
+  blocked: 'Not ready yet',
+  set_aside: 'Set aside',
+  closed: 'Closed'
+}
+
+export const ASKS: Record<Ask, string> = {
+  approve: 'Approve',
+  choose: 'Choose',
+  answer: 'Answer',
+  do: 'Do'
+}
+
+/** The line under a task's title in a list. */
+export function rowNote(item: TaskItem, tab: 'ready' | 'waiting' | 'search'): string {
+  const notes = [item.ref.id]
+  if (tab === 'search') notes.push(STATES[item.state])
+  if (tab !== 'waiting' && item.priority < 2) notes.push(`${priorityName(item.priority)} priority`)
+  if (tab === 'search' && item.state === 'in_progress' && item.assignee !== null) notes.push(item.assignee)
+  return notes.join(' · ')
+}

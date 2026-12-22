@@ -1,0 +1,301 @@
+/** What the panel shows, and the requests that change it. */
+import { atom, derived, plugin, read, set, shell, update, type PanelContext } from 'orca'
+import type { TaskDetail, TaskItem, TaskRef } from './ntasks/source'
+import type { Answer, Board, Connection, FailureCode, StartOptions } from './protocol'
+
+export type Tab = 'ready' | 'waiting' | 'started'
+
+export interface Failure {
+  readonly code: FailureCode
+  readonly message: string
+}
+
+export interface OpenTask {
+  readonly ref: TaskRef
+  /** From the row that was pressed, until the whole task arrives. */
+  readonly title: string
+  readonly detail: TaskDetail | null
+  readonly started: { readonly workspaceId: string; readonly workspaceName: string } | null
+  readonly failure: Failure | null
+}
+
+export interface StartForm {
+  readonly options: StartOptions | null
+  readonly projectKey: string
+  readonly agent: string
+  readonly failure: Failure | null
+}
+
+const PATIENCE_MS = 120_000
+const CHECK_MS = 60_000
+const RETRY_MS = 3_000
+const SEARCH_DELAY_MS = 300
+export const PAGE = 5
+export const ALL_AREAS = 'all'
+
+/** Null until the worker first answers. */
+export const connection = atom<Connection | null>(null)
+export const address = atom('')
+export const connectFailure = atom<Failure | null>(null)
+export const connecting = atom(false)
+/** True while the person looks at the connection rather than at tasks. */
+export const showConnection = atom(false)
+export const notRevoked = atom(false)
+
+export const board = atom<Board | null>(null)
+export const boardFailure = atom<Failure | null>(null)
+export const refreshing = atom(false)
+export const tab = atom<Tab>('tab', 'ready', { persist: 'plugin' })
+export const area = atom<string>('area', ALL_AREAS, { persist: 'plugin' })
+/** How many rows each Area shows, by tab and Area. */
+export const shown = atom<Readonly<Record<string, number>>>({})
+
+export const words = atom('')
+export const found = atom<{ words: string; tasks: readonly TaskItem[]; total: number } | null>(null)
+export const searchFailure = atom<Failure | null>(null)
+
+export const task = atom<OpenTask | null>(null)
+/** The open task, so the panel comes back to it. */
+const openRef = atom<TaskRef | null>('open', null, { persist: 'plugin' })
+export const form = atom<StartForm | null>(null)
+/** Tasks an agent is being started on, by id. */
+export const starting = atom<ReadonlySet<string>>(new Set())
+/** What a start that ended left to say, by task id. */
+export const startNotes = atom<Readonly<Record<string, string>>>({})
+export const openFailure = atom<string | null>(null)
+
+/** The Area picked, or all of them when it is not one of this Ntasks's. */
+export const pickedArea = derived(() => {
+  const picked = read(area)
+  return read(board)?.areas.some((one) => one.areaId === picked) ? picked : ALL_AREAS
+})
+
+async function ask<T>(request: Promise<Answer<T>>): Promise<Answer<T>> {
+  try {
+    return await request
+  } catch (error) {
+    const code = (error as { code?: string }).code
+    return {
+      ok: false,
+      code: 'unexpected',
+      message:
+        code === 'timeout' ? 'Ntasks took too long to answer.' : error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+/** A failure that ends the connection shows the connection; any other stays where it happened. */
+async function keep(failure: Failure): Promise<Failure> {
+  if (failure.code === 'signed_out' || failure.code === 'not_connected') await readConnection()
+  return failure
+}
+
+export async function readConnection(): Promise<void> {
+  const answer = await ask(plugin.request('connection.read', {}))
+  if (!answer.ok) {
+    set(connectFailure, answer)
+    update(connection, (now): Connection => now ?? { state: 'not_connected', address: '' })
+    return
+  }
+  const { value } = answer
+  set(connection, value)
+  if (value.state === 'orca_too_old') return
+  if (read(address) === '') set(address, value.address)
+  if (value.state === 'signing_in') void waitForApproval()
+}
+
+export async function connect(): Promise<void> {
+  if (read(connecting)) return
+  set(connecting, true)
+  set(connectFailure, null)
+  set(notRevoked, false)
+  const answer = await ask(plugin.request('signIn.start', { address: read(address) }))
+  set(connecting, false)
+  if (!answer.ok) return set(connectFailure, answer)
+  await readConnection()
+}
+
+let waiting = false
+async function waitForApproval(): Promise<void> {
+  if (waiting) return
+  waiting = true
+  try {
+    for (;;) {
+      const answer = await ask(plugin.request('signIn.wait', {}, { timeoutMs: PATIENCE_MS }))
+      if (answer.ok && answer.value.state === 'pending') continue
+      if (!answer.ok && answer.code === 'unexpected') {
+        // The worker, not the sign-in, failed: give it a moment before asking where things stand.
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
+      } else if (!answer.ok) set(connectFailure, answer)
+      break
+    }
+  } finally {
+    waiting = false
+  }
+  await readConnection()
+  if (read(connection)?.state !== 'connected') return
+  clearTasks()
+  set(showConnection, false)
+  await refresh()
+}
+
+/** Needs the press that called it: Orca opens a browser only for the person. */
+export function openApproval(): Promise<unknown> {
+  const now = read(connection)
+  return now?.state === 'signing_in' ? openInBrowser(now.url) : Promise.resolve()
+}
+
+export async function cancelSignIn(): Promise<void> {
+  await ask(plugin.request('signIn.cancel', {}))
+}
+
+export async function disconnect(): Promise<void> {
+  const answer = await ask(plugin.request('connection.end', {}))
+  if (!answer.ok) return set(connectFailure, answer)
+  set(notRevoked, !answer.value.revoked)
+  clearTasks()
+  set(showConnection, false)
+  await readConnection()
+}
+
+function clearTasks(): void {
+  set(board, null)
+  set(boardFailure, null)
+  set(shown, {})
+  set(words, '')
+  set(found, null)
+  set(task, null)
+  set(openRef, null)
+  set(form, null)
+}
+
+export async function refresh(onlyChanges = false): Promise<void> {
+  if (read(refreshing) || read(connection)?.state !== 'connected') return
+  set(refreshing, true)
+  const answer = await ask(
+    plugin.request('tasks.list', { onlyChanges: onlyChanges && read(board) !== null }, { timeoutMs: PATIENCE_MS })
+  )
+  set(refreshing, false)
+  if (!answer.ok) return set(boardFailure, await keep(answer))
+  set(boardFailure, null)
+  if (answer.value !== null) set(board, answer.value)
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+export function type(value: string): void {
+  set(words, value)
+  clearTimeout(searchTimer)
+  set(searchFailure, null)
+  if (value.trim() === '') return set(found, null)
+  searchTimer = setTimeout(() => void search(), SEARCH_DELAY_MS)
+}
+
+export async function search(): Promise<void> {
+  clearTimeout(searchTimer)
+  const sent = read(words).trim()
+  if (sent === '') return
+  const answer = await ask(plugin.request('tasks.search', { words: sent }))
+  // The person typed on while Ntasks looked: the later search answers.
+  if (read(words).trim() !== sent) return
+  if (answer.ok) set(found, { words: sent, ...answer.value })
+  else set(searchFailure, await keep(answer))
+}
+
+export async function openTask(ref: TaskRef, title: string): Promise<void> {
+  set(form, null)
+  set(openFailure, null)
+  set(openRef, ref)
+  set(task, { ref, title, detail: null, started: null, failure: null })
+  await readTask(ref)
+}
+
+export async function readTask(ref: TaskRef): Promise<void> {
+  const answer = await ask(plugin.request('tasks.get', { ref }))
+  const failure = answer.ok ? null : await keep(answer)
+  update(task, (now) => {
+    if (now?.ref.id !== ref.id) return now
+    return answer.ok
+      ? { ...now, title: answer.value.task.title, detail: answer.value.task, started: answer.value.started, failure }
+      : { ...now, failure }
+  })
+  if (answer.ok && answer.value.task.state === 'ready' && answer.value.started === null) await readForm(ref)
+}
+
+export function closeTask(): void {
+  set(task, null)
+  set(openRef, null)
+  set(form, null)
+  void refresh(true)
+}
+
+/** Fills in the project and agent for a ready task, from the last start in its Area. */
+async function readForm(ref: TaskRef): Promise<void> {
+  const answer = await ask(plugin.request('start.options', { ref }))
+  if (read(task)?.ref.id !== ref.id) return
+  if (!answer.ok) return set(form, { options: null, projectKey: '', agent: '', failure: await keep(answer) })
+  const { projects, projectKey, agent } = answer.value
+  const only = projects.length === 1 ? projects[0]?.key : undefined
+  set(form, { options: answer.value, projectKey: projectKey ?? only ?? '', agent, failure: null })
+}
+
+export async function start(ref: TaskRef): Promise<void> {
+  const filled = read(form)
+  if (filled === null || filled.projectKey === '' || read(starting).has(ref.id)) return
+  update(starting, (now) => new Set(now).add(ref.id))
+  update(startNotes, ({ [ref.id]: _, ...others }) => others)
+  set(form, { ...filled, failure: null })
+  try {
+    const { projectKey, agent } = filled
+    await plugin.request('start.run', { ref, projectKey, agent }, { timeoutMs: PATIENCE_MS })
+    // The `start.ended` post carries the answer, here and when this request gives up first.
+  } catch (error) {
+    if ((error as { code?: string }).code === 'timeout') return
+    const message = error instanceof Error ? error.message : String(error)
+    await startEnded(ref.id, { ok: false, code: 'unexpected', message })
+  }
+}
+
+async function startEnded(
+  taskId: string,
+  answer: Answer<{ workspaceId: string; workspaceName: string; agentProblem: string | null }>
+): Promise<void> {
+  update(starting, (now) => new Set([...now].filter((id) => id !== taskId)))
+  const open = read(task)
+  if (answer.ok) {
+    const { agentProblem, ...started } = answer.value
+    if (agentProblem !== null) update(startNotes, (now) => ({ ...now, [taskId]: agentProblem }))
+    if (open?.ref.id === taskId) {
+      set(form, null)
+      set(task, { ...open, started })
+    }
+  } else if (open?.ref.id === taskId) {
+    const failure = await keep(answer)
+    update(form, (now) => (now === null ? now : { ...now, failure }))
+    if (failure.code === 'not_ready') await readTask(open.ref)
+  }
+  await refresh()
+}
+
+export async function openWorkspace(workspaceId: string): Promise<void> {
+  set(openFailure, null)
+  const answer = await ask(plugin.request('workspace.open', { workspaceId }))
+  if (!answer.ok) set(openFailure, answer.message)
+}
+
+export const openInBrowser = (url: string): Promise<unknown> => shell.openExternal(url)
+
+export function setup(ctx: PanelContext): void {
+  // A wait the last run of the panel left open does not count for this one.
+  waiting = false
+  ctx.subscriptions.push(plugin.on('start.ended', ({ taskId, answer }) => void startEnded(taskId, answer)))
+  const timer = setInterval(() => {
+    if (read(ctx.visible) && read(task) === null) void refresh(true)
+  }, CHECK_MS)
+  ctx.subscriptions.push({ dispose: () => clearInterval(timer) })
+  ctx.subscriptions.push({ dispose: () => clearTimeout(searchTimer) })
+  void readConnection().then(() => {
+    const ref = read(openRef)
+    if (read(connection)?.state === 'connected' && ref !== null) void openTask(ref, '')
+    return refresh()
+  })
+}

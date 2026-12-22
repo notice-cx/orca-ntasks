@@ -1,0 +1,14 @@
+{
+  "name": "orca-ntasks",
+  "private": true,
+  "description": "Development tools for the Ntasks plugin for Orca. Orca runs the plugin without them.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3"
+  }
+}
