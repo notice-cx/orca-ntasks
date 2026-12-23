@@ -14,7 +14,7 @@ Ntasks is an open-source task list that people and their AI agents share. Agents
 - **Search** finds tasks in every Area you connected.
 - A task shows its state, priority, description, acceptance, links and latest comments, and opens in Ntasks.
 - **Comment**, **Claim** and **Close** change the task from the panel. Claim takes a task so no agent does, and **Release** gives it back. Ntasks shows “Ntasks for Orca” as who did it.
-- **Start** creates a workspace in the Area's project and starts your agent there. The button names both, and **Change** changes either ([how it picks the project](#how-it-picks-the-project)).
+- **Start** creates a workspace in the Area's project and starts your agent there. The project stands above the button, and **Change** changes it or the agent ([how it picks the project](#how-it-picks-the-project)).
 - **Select several tasks** to give them all to one agent ([how that works](#one-agent-for-several-tasks)).
 - **The status bar** counts the tasks waiting for you, and shows nothing when none wait.
 

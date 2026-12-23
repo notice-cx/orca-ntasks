@@ -35,10 +35,6 @@ import {
 import { count, WHY } from '../words'
 import { Main, Problem } from './parts'
 
-/** A button is one line. The whole name is in the list under Change. */
-const NAME = 24
-const brief = (name: string) => (name.length <= NAME ? name : `${name.slice(0, NAME).trimEnd()}…`)
-
 const agentName = (options: StartOptions) =>
   options.agents.find((one) => one.id === options.agent)?.name ?? options.agent
 
@@ -79,17 +75,29 @@ const StartBox = ({ children }: { children?: OrcaNode }) => (
   </Box>
 )
 
-/** Why this project, or whatever else there is to say, beside the way to change it. */
-function Reason({ children }: { children?: OrcaNode }) {
+/**
+ * Where the agent will work, why there, and the way to change it. The button names only the agent:
+ * it cannot cut its text, and a project's name would run past it in a narrow sidebar.
+ */
+function Place({ project = null, children }: { project?: string | null; children?: OrcaNode }) {
   const open = read(choosing)
   return (
     <Box direction="row" gap="sm" justify="between">
-      <Text muted size="xs">
-        {children}
-      </Text>
-      <Button size="xs" variant="ghost" onPress={() => set(choosing, !open)}>
-        {open ? 'Done' : 'Change'}
-      </Button>
+      <Box grow gap="none">
+        {project === null || open ? null : (
+          <Text weight="medium" truncate>
+            {project}
+          </Text>
+        )}
+        <Text muted size="xs">
+          {children}
+        </Text>
+      </Box>
+      <Box shrink={false}>
+        <Button size="xs" variant="ghost" onPress={() => set(choosing, !open)}>
+          {open ? 'Done' : 'Change'}
+        </Button>
+      </Box>
     </Box>
   )
 }
@@ -122,7 +130,6 @@ export function StartTask({ detail }: { detail: TaskDetail }) {
       </StartBox>
     )
   const project = projectName(options, match.projectKey)
-  const agent = agentName(options)
   return (
     <StartBox>
       {read(choosing) || project === null ? (
@@ -131,11 +138,13 @@ export function StartTask({ detail }: { detail: TaskDetail }) {
           <AgentSelect options={options} />
         </>
       ) : null}
+      {project === null || match.why === null ? null : (
+        <Place project={project}>{WHY[match.why](detail.areaName)}</Place>
+      )}
       <Failure />
       <Main icon="play" onPress={() => void start(detail.ref)} disabled={project === null}>
-        {project === null ? `Start ${agent}` : `Start ${agent} in ${brief(project)}`}
+        {`Start ${agentName(options)}`}
       </Main>
-      {project === null || match.why === null ? null : <Reason>{WHY[match.why](detail.areaName)}</Reason>}
     </StartBox>
   )
 }
@@ -212,6 +221,11 @@ function Sessions({ tasks, areas }: { tasks: readonly TaskItem[]; areas: readonl
           ))}
         </Stack>
       )}
+      {unplaced.length > 0 ? null : (
+        <Place project={alone ? projectName(options, only.projectKey) : null}>
+          {alone ? why(own, options) : `${agent}, one for each project`}
+        </Place>
+      )}
       {leftOut(tasks).map(({ id, after }) => (
         <Text key={`${id} ${after}`} tone="warning" size="xs">
           {`${id} comes after ${after}, which is still open.`}
@@ -227,13 +241,8 @@ function Sessions({ tasks, areas }: { tasks: readonly TaskItem[]; areas: readonl
           )
         }
       >
-        {alone
-          ? `Start ${agent} in ${brief(projectName(options, only.projectKey) ?? '')}`
-          : unplaced.length > 0
-            ? `Start ${agent}`
-            : `Start ${sessions.length} agents`}
+        {alone || unplaced.length > 0 ? `Start ${agent}` : `Start ${sessions.length} agents`}
       </Main>
-      {unplaced.length > 0 ? null : <Reason>{alone ? why(own, options) : `${agent}, one for each project`}</Reason>}
     </>
   )
 }
