@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "ntasks",
   "name": "Ntasks",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "See the tasks you share with your AI agents in Orca's sidebar, and start an agent on one or several with a press. Works with your own Ntasks, the open-source task list for people and AI agents.",
   "author": {
     "name": "Notice",
