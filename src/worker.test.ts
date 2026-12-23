@@ -447,6 +447,38 @@ test('a sign-in kept by version 0.1.0 still reads, and registers anew to change 
   assert.equal(new URL(url).searchParams.get('client_id'), 'client-1')
 })
 
+test('what version 0.2.1 kept still counts: the sign-in, the project, the agent and the started task', async () => {
+  await worker.deactivate()
+  await ntasks.fetch(`${ORIGIN}/api/auth/oauth2/token`, { method: 'POST', body: 'grant_type=authorization_code' })
+  const [accessToken, refreshToken] = ntasks.everyToken
+  const signIn = { origin: ORIGIN, clientId: 'client-1', accessToken, refreshToken, canChange: false }
+  workspaces.push(row('ws-1', 'made'))
+  worker = await mountWorker(main, {
+    host: host({
+      secrets: { 'sign-in': JSON.stringify({ ...signIn, expiresAt: Date.now() + 3_600_000 }) },
+      // As 0.2.1 writes them. By its name alone, this Area would get the other project.
+      storage: {
+        address: { origin: ORIGIN, ended: false },
+        clients: { [ORIGIN]: { id: 'client-1', readOnly: false } },
+        choices: { agent: 'codex', projects: { [`${ORIGIN} area-recipes`]: 'local p-2' } },
+        started: { [`${ORIGIN} rcp-1`]: { workspaceId: 'ws-1', areaId: 'area-recipes' } }
+      }
+    })
+  })
+  assert.equal(value(await worker.request('connection.read', {})).state, 'connected')
+  const { areas, agent } = await optionsFor('area-recipes')
+  assert.deepEqual(areas['area-recipes'], { projectKey: 'local p-2', why: 'chosen', likely: [] })
+  assert.equal(agent, 'codex')
+  const { sessions } = await list()
+  assert.deepEqual(
+    sessions.map(({ workspaceName, tasks }) => [workspaceName, tasks.map(({ ref }) => ref.id)]),
+    [['made', ['rcp-1']]]
+  )
+  // Another choice joins the ones it kept.
+  value(await worker.request('start.choose', { areaId: 'area-garden', projectKey: 'local p-1' }))
+  assert.equal((await optionsFor('area-recipes')).areas['area-recipes']?.projectKey, 'local p-2')
+})
+
 test('comments on, claims, gives back and closes a task', async () => {
   await connect(true)
   value(await make('rcp-1', { kind: 'comment', text: 'Try it on a phone.' }))
