@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Change, TaskRef } from './ntasks/source'
 import type { Answer, Board, StartResult } from './protocol'
+import { FakeCommand } from './testing/fake-command'
 import { apiTask, FakeNtasks, ORIGIN } from './testing/fake-ntasks'
 import * as main from './worker'
 
 const realFetch = globalThis.fetch
 let ntasks: FakeNtasks
 let worker: TestWorker
+let command: FakeCommand
 let workspaces: { id: string; name: string; projectId: string; kind: 'worktree'; path: string; branch: null; hostId: string }[]
 /** What Orca answers the next workspace.create with. */
 let create: () => unknown
@@ -30,7 +32,10 @@ const host = (kept: { storage?: Record<string, unknown>; secrets?: Record<string
     results: {
       'secrets.protection': { status: 'os-keyring' },
       'project.list': () => ({ projects, truncated: false }),
-      'workspace.list': () => ({ workspaces, truncated: false }),
+      'workspace.list': () => ({
+        workspaces: [...workspaces, ...command.made().map(({ id, name }) => row(id, name))],
+        truncated: false
+      }),
       'workspace.open': { opened: true },
       'statusBar.update': { ok: true },
       'workspace.create': () => create()
@@ -39,6 +44,7 @@ const host = (kept: { storage?: Record<string, unknown>; secrets?: Record<string
 
 beforeEach(async () => {
   ntasks = new FakeNtasks()
+  command = new FakeCommand()
   workspaces = []
   projects = PROJECTS
   create = () => {
@@ -51,6 +57,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await worker.deactivate()
+  command.remove()
   globalThis.fetch = realFetch
   assert.deepEqual(worker.refusals, [])
 })
@@ -392,6 +399,75 @@ test('starts one agent for each project, and says what exists when one of them f
   // What failed can be pressed again, and only that starts.
   await worker.request('start.run', { agent: 'claude', sessions })
   assert.deepEqual(made().slice(2).map(({ projectId }) => projectId), ['p-2'])
+})
+
+test('opens the agent as chosen in Orca, one after another, and leads back to each', async () => {
+  command.install()
+  ntasks.tasks = [...ntasks.tasks, apiTask('gdn-2', 'Order seeds')]
+  await connect()
+  const sessions = [
+    { projectKey: 'local p-1', refs: await Promise.all(['rcp-1', 'rcp-2'].map(refOf)) },
+    { projectKey: 'local p-2', refs: [await refOf('gdn-2')] }
+  ]
+  const answers = await worker.request('start.run', { agent: 'codex', sessions })
+  assert.deepEqual(answers.map((one) => value(one).workspaceId), ['identity:wt-1', 'identity:wt-2'])
+  const [several = [], one = []] = command.starts()
+  const prompt = one[one.indexOf('--prompt') + 1] ?? ''
+  // No `--surface`: Orca follows what the person chose for new agent tabs.
+  assert.deepEqual(one, [
+    ...['worktree', 'create', '--repo', 'id:p-2', '--name', 'gdn-2-order-seeds', '--no-parent', '--setup', 'inherit'],
+    ...['--agent', 'codex', '--prompt', prompt, '--json']
+  ])
+  assert.match(prompt, /gdn-2/u)
+  // The prompt keeps its lines, and Orca shows the first workspace only.
+  assert.match(several[several.indexOf('--prompt') + 1] ?? '', /1\. rcp-2 at .*\n2\. rcp-1 at /u)
+  assert.equal(several.includes('--activate'), true)
+  assert.equal(made().length, 0)
+  const started = (await list()).sessions.map(({ workspaceId, tasks }) => [workspaceId, tasks.length])
+  assert.deepEqual(started, [['identity:wt-2', 1], ['identity:wt-1', 2]])
+  await worker.request('workspace.open', { workspaceId: 'identity:wt-1' })
+  assert.deepEqual(worker.host.callsOf('workspace.open'), [{ workspaceId: 'identity:wt-1' }])
+})
+
+test('starts the agent in a terminal where the command cannot be used, and once', async () => {
+  createOneEach()
+  await connect()
+  const status = (runtime: object) => ({ ok: true, result: { runtime } })
+  const starts = async (id: string, projectKey?: string) => {
+    const { workspaceId, agentProblem } = value(await start([await refOf(id)], projectKey))
+    return [workspaceId, agentProblem, command.starts().length]
+  }
+  ntasks.tasks = ['1', '2', '3', '4', '5', '6'].map((number) => apiTask(`rcp-${number}`, 'Sort by time'))
+  assert.deepEqual(await starts('rcp-1'), ['ws-1', null, 0])
+  command.install({ status: status({ reachable: false }) })
+  assert.deepEqual(await starts('rcp-2'), ['ws-2', null, 0])
+  command.install({ status: status({ reachable: true, capabilities: ['agent.launch.v2'] }) })
+  assert.deepEqual(await starts('rcp-3'), ['ws-3', null, 0])
+  command.install()
+  const away = (id: string) => ({ id, name: 'far', kind: 'git', hostId: 'ssh:box', path: `/far/${id}` })
+  projects = [...PROJECTS, away('p-2'), away('p-4')]
+  assert.deepEqual(await starts('rcp-4', 'ssh:box p-4'), ['ws-4', null, 0])
+  // The command takes a project's id alone, and two computers have this one.
+  assert.deepEqual(await starts('rcp-5', 'local p-2'), ['ws-5', null, 0])
+  command.install({ start: { ok: false, error: { code: 'selector_ambiguous', message: 'Which one?' } }, makes: false })
+  assert.deepEqual(await starts('rcp-6'), ['ws-6', null, 1])
+  assert.match(JSON.stringify(worker.logs), /Which one\?/u)
+})
+
+test('never starts a second agent when Orca does not say whether it started one', async () => {
+  await connect()
+  const unknown = (cause: string) => ({
+    ok: false,
+    error: { code: 'agent_session_operation_unknown', message: 'Orca could not confirm it.', data: { cause } }
+  })
+  command.install({ start: unknown('no space left'), makes: false })
+  const none = await start([await refOf('rcp-1')])
+  assert.equal(none.ok ? '' : none.message, 'Orca did not confirm that it created a workspace: no space left')
+  command.install({ start: unknown('agent_session_operation_unknown') })
+  const half = value(await start([await refOf('rcp-1')]))
+  assert.equal(half.agentProblem, 'The workspace is there, but Orca did not confirm that Claude Code started in it.')
+  assert.deepEqual((await list()).sessions.map(({ workspaceId }) => workspaceId), [half.workspaceId])
+  assert.equal(made().length, 0)
 })
 
 test('counts what is done of the tasks started together, and reads each closed one once', async () => {

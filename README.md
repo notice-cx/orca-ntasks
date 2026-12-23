@@ -14,7 +14,7 @@ Ntasks is an open-source task list that people and their AI agents share. Agents
 - **Search** finds tasks in every Area you connected.
 - A task shows its state, priority, description, acceptance, links and latest comments, and opens in Ntasks.
 - **Comment**, **Claim** and **Close** change the task from the panel. Claim takes a task so no agent does, and **Release** gives it back. Ntasks shows “Ntasks for Orca” as who did it.
-- **Start** creates a workspace in the Area's project and starts your agent there. The project stands above the button, and **Change** changes it or the agent ([how it picks the project](#how-it-picks-the-project)).
+- **Start** creates a workspace in the Area's project and starts your agent there. The project stands above the button, and **Change** changes it or the agent ([how it picks the project](#how-it-picks-the-project)). The agent opens as a chat or in a terminal, as you set in Orca ([chat or terminal](#chat-or-terminal)).
 - **Select several tasks** to give them all to one agent ([how that works](#one-agent-for-several-tasks)).
 - **The status bar** counts the tasks waiting for you, and shows nothing when none wait.
 
@@ -44,6 +44,16 @@ For each Area, the first of these that gives one answer:
 3. The project, or its repository, with the same name as the Area. Capitals, spaces and dashes make no difference. A project whose repository is known to be another one does not count.
 
 When none fits, or two fit as well, the panel asks you once for that Area. What you choose is kept from then on, for the agent too, and an update of the plugin keeps it.
+
+### Chat or terminal
+
+The agent opens as the ones you start in Orca yourself do: as **Settings → Agents → Open agents as** says. With **Chat** chosen there, it still opens in a terminal when:
+
+- Orca has no chat for that agent, or needs a newer version of the agent for it.
+- The project is on another computer or in WSL.
+- The `orca` command (`orca-ide` on Linux) is not installed, or your Orca is too old to do this from its command.
+
+The plugin starts agents with that command, so Orca marks their workspaces as created by the Orca CLI.
 
 ### One agent for several tasks
 
@@ -97,12 +107,12 @@ Orca asks you to approve this access. A plugin with its own worker runs with you
 
 | Access | What the plugin does with it |
 |---|---|
-| Run its own code | Talks to your Ntasks, and receives the sign-in from your browser on `127.0.0.1` |
+| Run its own code | Talks to your Ntasks, receives the sign-in from your browser on `127.0.0.1`, and runs Orca's `orca` command to create a workspace with your agent in it |
 | Its own secrets | Keeps your Ntasks sign-in in Orca's encrypted secrets |
 | Its own storage | Remembers your Ntasks address, the project you chose for each Area, your agent, and which workspace belongs to which task |
 | Read projects and workspaces | Lists the projects you can start a task in, reads the remotes in the Git config of those on this computer to find the Area's, and checks that a started workspace still exists |
-| Create workspaces | Creates the workspace when you press Start |
-| Start agents | Starts your agent in that workspace |
+| Create workspaces | Creates the workspace when you press Start, if the `orca` command cannot |
+| Start agents | Starts your agent in that workspace, in a terminal |
 | Open workspaces | Shows the new workspace, and opens it from its task |
 
 In Ntasks, the plugin gets permission to read tasks in the Areas you chose. It gets permission to change them only if you approve that, and then changes one only when you press a button for it. It can never answer an approval or a choice for you. It sends requests to your Ntasks only.
@@ -124,7 +134,7 @@ orca plugin check .     # draws every screen with invented tasks
 orca plugin dev load .  # loads the folder into your Orca
 ```
 
-`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/match.ts` decides which project an Area's tasks belong to, and `src/session.ts` the order of several tasks and their split by project. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, with Google Chrome. Tests and pictures use invented tasks.
+`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/orca-command.ts` runs the `orca` command. `src/match.ts` decides which project an Area's tasks belong to, and `src/session.ts` the order of several tasks and their split by project. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, with Google Chrome. Tests and pictures use invented tasks.
 
 Report a problem in this repository's issues.
 

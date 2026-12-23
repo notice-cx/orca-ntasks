@@ -3,6 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { matchProject, type Match, type Project } from './match'
 import { NtasksError } from './ntasks/errors'
 import type { Actor, NtasksSource, TaskItem, TaskList, TaskRef } from './ntasks/source'
+import { launch, type NewAgent } from './orca-command'
 import type { StartedSession, StartOptions, StartResult } from './protocol'
 import { remotesAt } from './repository'
 import { inOrder, MOST_TASKS } from './session'
@@ -42,6 +43,8 @@ interface OrcaProject {
   /** With where it is, when another project has the same name. */
   readonly label: string
   readonly path: string
+  /** Whether Orca's command can name it: it takes the id alone, which a copy on another computer can share. */
+  readonly byCommand: boolean
 }
 
 interface Link {
@@ -51,6 +54,8 @@ interface Link {
 }
 
 export class NotReady extends Error {}
+/** Orca may have started the agent, and did not say. */
+class Unconfirmed extends Error {}
 
 const agentName = (id: string) => AGENTS.find((agent) => agent.id === id)?.name ?? id
 const actor = (id: string | null): Actor | null =>
@@ -58,6 +63,7 @@ const actor = (id: string | null): Actor | null =>
 const areaKey = (origin: string, areaId: string) => `${origin} ${areaId}`
 const taskKey = (origin: string, taskId: string) => `${origin} ${taskId}`
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const isHere = (hostId: string | null) => hostId === null || hostId === 'local'
 
 /** Why a task cannot be started, for the states other than ready. */
 const WHY_NOT: Record<Exclude<TaskItem['state'], 'ready'>, string> = {
@@ -93,7 +99,7 @@ export class Starter {
   /** Started tasks that are closed, by task key, so each is read once. */
   private readonly closed = new Map<string, TaskItem>()
 
-  constructor(private readonly orca: Pick<OrcaWorkerApi, 'host' | 'storage'>) {}
+  constructor(private readonly orca: Pick<OrcaWorkerApi, 'host' | 'storage' | 'log'>) {}
 
   /** The projects and agents to choose from, and the project each Area's tasks belong to. */
   async options(source: NtasksSource, origin: string, areaIds: readonly string[]): Promise<StartOptions> {
@@ -224,26 +230,39 @@ export class Starter {
     const result = { taskIds: tasks.map(({ ref }) => ref.id), skipped, workspaceName }
     const known = new Set((await this.orca.host.call('workspace.list')).workspaces.map((one) => one.id))
     try {
-      const { workspaceId } = await this.orca.host.call('workspace.create', {
-        projectId: project.id,
-        ...(project.hostId === null ? {} : { hostId: project.hostId }),
-        name: workspaceName,
-        agent,
-        prompt: agentPrompt,
-        open: input.open
-      })
+      const wanted = { projectId: project.id, name: workspaceName, agent, prompt: agentPrompt, open: input.open }
+      const workspaceId = await this.create(project, wanted)
       await this.link(origin, tasks, workspaceId, agent)
       return { ...result, workspaceId, agentProblem: null }
     } catch (error) {
       const made = await this.madeBefore(error, known, project.id, workspaceName)
-      if (made === null) throw new NtasksError('refused', `Orca did not create a workspace: ${messageOf(error)}`)
+      const [none, half] =
+        error instanceof Unconfirmed
+          ? ['did not confirm that it created a workspace', `did not confirm that ${agentName(agent)} started in it`]
+          : ['did not create a workspace', `could not start ${agentName(agent)} in it`]
+      const why = messageOf(error) === '' ? '.' : `: ${messageOf(error)}`
+      if (made === null) throw new NtasksError('refused', `Orca ${none}${why}`)
       await this.link(origin, tasks, made, agent)
-      return {
-        ...result,
-        workspaceId: made,
-        agentProblem: `The workspace is there, but Orca could not start ${agentName(agent)} in it: ${messageOf(error)}`
-      }
+      return { ...result, workspaceId: made, agentProblem: `The workspace is there, but Orca ${half}${why}` }
     }
+  }
+
+  /** Creates a workspace with the agent in it, and answers its id. */
+  private async create({ hostId, byCommand }: OrcaProject, wanted: NewAgent): Promise<string> {
+    if (byCommand) {
+      const answer = await launch(wanted)
+      if (answer.kind === 'started') {
+        const { workspaces } = await this.orca.host.call('workspace.list')
+        return workspaces.find(({ id }) => answer.workspaceIds.includes(id))?.id ?? answer.workspaceIds[0]
+      }
+      if (answer.kind === 'unconfirmed') throw new Unconfirmed(answer.why ?? '')
+      this.orca.log(`The agent opens in a terminal, whatever is chosen in Orca: ${answer.why}`)
+    }
+    const { workspaceId } = await this.orca.host.call('workspace.create', {
+      ...wanted,
+      ...(hostId === null ? {} : { hostId })
+    })
+    return workspaceId
   }
 
   async open(workspaceId: string): Promise<void> {
@@ -280,6 +299,7 @@ export class Starter {
         hostId,
         name,
         path,
+        byCommand: isHere(hostId) && projects.filter((one) => one.id === id).length === 1,
         // Two projects of one name are told apart by where they are.
         label:
           names.get(name) === 1
@@ -323,7 +343,7 @@ export class Starter {
 const withRemotes = async ({ key, name, path, hostId }: OrcaProject): Promise<Project> => ({
   key,
   name,
-  remotes: hostId === null || hostId === 'local' ? await remotesAt(path) : null
+  remotes: isHere(hostId) ? await remotesAt(path) : null
 })
 
 async function match(source: NtasksSource, areaId: string, projects: readonly Project[]): Promise<Match> {
