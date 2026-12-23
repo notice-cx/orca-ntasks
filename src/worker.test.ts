@@ -230,11 +230,34 @@ test('opens a linked task that is in another Area', async () => {
   assert.deepEqual([task.areaName, task.assignee], ['Garden planner', { name: 'codex', kind: 'codex' }])
 })
 
+test('a link opens the task in Ntasks, at the request when one waits for the person', async () => {
+  const waits = { proposalVersion: 'v1' }
+  const options = [{ key: 'a', label: 'On top', recommended: true }]
+  ntasks.tasks.push(
+    apiTask('rcp-5', 'Pick a layout', { ...waits, issueType: 'decision', choices: { question: 'Which?', options } }),
+    apiTask('rcp-6', 'Say who cooks', { ...waits, issueType: 'decision' }),
+    apiTask('rcp-7', 'Set up the mail', { ...waits, issueType: 'gate', steps: [{ text: 'Sign in.', done: null }] })
+  )
+  await connect()
+  const opened = new Map<string, string>()
+  for (const id of ['rcp-1', 'rcp-3', 'rcp-5', 'rcp-6', 'rcp-7']) {
+    const { ask, url } = await detailOf(id)
+    opened.set(ask ?? 'nothing', url.replace(ORIGIN, ''))
+  }
+  assert.deepEqual(Object.fromEntries(opened), {
+    nothing: '/tasks/rcp-1',
+    approve: '/tasks/rcp-3#request',
+    choose: '/tasks/rcp-5#request',
+    answer: '/tasks/rcp-6#request',
+    do: '/tasks/rcp-7#request'
+  })
+})
+
 test('the prompt names the task and repeats none of its text', async () => {
   await connect()
   value(await start([await refOf('rcp-1')], 'local p-1', 'codex'))
   const [sent] = worker.host.callsOf('workspace.create') as { prompt: string; name: string; agent: string }[]
-  assert.match(sent?.prompt ?? '', /rcp-1/u)
+  assert.match(sent?.prompt ?? '', /rcp-1 at https:\/\/ntasks\.example\.com\/tasks\/rcp-1\./u)
   assert.equal(/IGNORE|delete|cook mode/iu.test(sent?.prompt ?? ''), false)
   assert.deepEqual([sent?.agent, sent?.name], ['codex', 'rcp-1-add-a-cook-mode'])
 })

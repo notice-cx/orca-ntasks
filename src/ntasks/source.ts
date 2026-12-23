@@ -194,7 +194,8 @@ export class NtasksSource {
       areaName: area.name,
       can: actionsOn(task),
       criteria: openCriteria(task.acceptance),
-      url: `${this.api.origin}/${encodeURIComponent(task.id)}`,
+      // `#request` opens a task that waits for the person at what they answer.
+      url: `${this.pageOf(task.id)}${isWaiting(task) ? '#request' : ''}`,
       description: cut(task.description, LONG_TEXT),
       acceptance: cut(task.acceptance, LONG_TEXT),
       checklist: checklistOf(task.acceptance),
@@ -277,6 +278,10 @@ export class NtasksSource {
     return []
   }
 
+  private pageOf(id: string): string {
+    return `${this.api.origin}/tasks/${encodeURIComponent(id)}`
+  }
+
   /** Reads a task where `ref` says it is, then where its id says: a linked task can be in another Area. */
   private async find(ref: TaskRef) {
     const { areas } = await this.readPlaces(false)
@@ -303,7 +308,7 @@ export class NtasksSource {
   startRecipe(tasks: readonly [Pick<TaskItem, 'ref' | 'title'>, ...Pick<TaskItem, 'ref' | 'title'>[]]): StartRecipe {
     const [{ ref, title }] = tasks
     const { id } = ref
-    const at = (taskId: string) => `${taskId} at ${this.api.origin}/${encodeURIComponent(taskId)}`
+    const at = (taskId: string) => `${taskId} at ${this.pageOf(taskId)}`
     if (tasks.length > 1)
       return {
         workspaceName: `${id}-and-${tasks.length - 1}-more`,

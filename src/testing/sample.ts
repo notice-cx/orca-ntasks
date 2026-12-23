@@ -142,7 +142,7 @@ export const detail: TaskDetail = {
   areaName: 'Recipes',
   can: ['claim', 'close'],
   criteria: ['The list loads in under a second on a phone', 'The recipe page still shows the full photo'],
-  url: `${ADDRESS}/rcp-a1b2`,
+  url: `${ADDRESS}/tasks/rcp-a1b2`,
   description:
     'Recipe cards load full-size photos, so the list takes **four seconds** on a phone.\n\n1. Serve a card-sized copy of each photo.\n2. Keep the full photo on the recipe page.',
   acceptance,
@@ -167,7 +167,7 @@ export const decision: TaskDetail = {
   ...layout,
   can: [],
   criteria: [],
-  url: `${ADDRESS}/rcp-b7c8`,
+  url: `${ADDRESS}/tasks/rcp-b7c8#request`,
   description: 'The new page shows the steps next to the ingredients. Both drafts are in the design file.',
   acceptance: '',
   checklist: null,

@@ -128,14 +128,25 @@ test('says why when someone else took the task first', async () => {
   assert.equal(panel.find({ role: 'button', text: 'Start Claude Code' }), null)
 })
 
-test('a task waiting for the person is answered in Ntasks, not started', async () => {
-  panel = await open({ 'tasks.get': ok({ task: decision, started: null }) })
-  await panel.press({ role: 'button', text: /For you/ })
-  await panel.press({ role: 'button', text: /Pick the new recipe page layout/ })
-  assert.equal(panel.find({ label: 'Agent' }), null)
-  await panel.press({ text: 'Answer in Ntasks' })
-  assert.deepEqual(panel.host.callsOf('shell.openExternal'), [{ url: `${ADDRESS}/rcp-b7c8` }])
-})
+const step = { text: 'Order them by Friday.', done: false }
+for (const { id, says, task } of [
+  { id: 'rcp-g1h2', says: 'Approve in Ntasks', task: { ask: 'approve', type: 'gate' } },
+  { id: 'rcp-b7c8', says: 'Choose in Ntasks', task: { ask: 'choose', type: 'decision' } },
+  { id: 'gdn-e5f6', says: 'See steps in Ntasks', task: { ask: 'do', type: 'gate', steps: [step] } },
+  { id: 'gdn-e5f6', says: 'Mark done in Ntasks', task: { ask: 'do', type: 'task' } },
+  { id: 'bkc-b2c3', says: 'Answer in Ntasks', task: { ask: 'answer', type: 'decision' } }
+] as const)
+  test(`a task waiting for the person is not started: "${says}" opens it at the request`, async () => {
+    const waiting = board.tasks.find((one) => one.ref.id === id)
+    assert.ok(waiting)
+    const url = `${ADDRESS}/tasks/${id}#request`
+    panel = await open({ 'tasks.get': ok({ task: { ...decision, ...waiting, ...task, url }, started: null }) })
+    await panel.press({ role: 'button', text: /For you/ })
+    await panel.press({ role: 'button', text: new RegExp(waiting.title) })
+    assert.equal(panel.find({ label: 'Agent' }), null)
+    await panel.press({ text: says })
+    assert.deepEqual(panel.host.callsOf('shell.openExternal'), [{ url }])
+  })
 
 test('a row says in words what its symbols show', async () => {
   panel = await open({ 'tasks.search': ok({ tasks: results, total: results.length }) })

@@ -1,6 +1,6 @@
 /** The words the panel uses for what Ntasks stores as codes. */
 import type { Why } from './match'
-import type { Ask, TaskState } from './ntasks/source'
+import type { Ask, TaskDetail, TaskState } from './ntasks/source'
 
 const PRIORITIES = ['Top', 'High', 'Normal', 'Low', 'Lowest']
 export const priorityName = (priority: number) => PRIORITIES[priority] ?? 'Normal'
@@ -40,6 +40,14 @@ export const ASKS: Record<Ask, string> = {
   choose: 'Your choice',
   answer: 'Your answer',
   do: 'Your steps'
+}
+
+/** The button that opens a request in Ntasks: what the person does on the page it opens. */
+export function answerIn({ ask, steps }: Pick<TaskDetail, 'ask' | 'steps'>): string {
+  if (ask === 'approve') return 'Approve in Ntasks'
+  if (ask === 'choose') return 'Choose in Ntasks'
+  if (ask === 'do') return steps.length > 0 ? 'See steps in Ntasks' : 'Mark done in Ntasks'
+  return 'Answer in Ntasks'
 }
 
 export const count = (number: number, one: string, many = `${one}s`) => `${number} ${number === 1 ? one : many}`

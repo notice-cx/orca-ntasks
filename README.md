@@ -18,7 +18,7 @@ Ntasks is an open-source task list that people and their AI agents share. Agents
 - **Select several tasks** to give them all to one agent ([how that works](#one-agent-for-several-tasks)).
 - **The status bar** counts the tasks waiting for you, and shows nothing when none wait.
 
-You answer approvals and choices in Ntasks: the panel links to the task.
+You answer approvals and choices in Ntasks: the button on a task opens the request there, ready to answer.
 
 ### What the symbols mean
 

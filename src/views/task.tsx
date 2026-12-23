@@ -28,7 +28,7 @@ import {
   startNotes,
   type OpenTask
 } from '../state'
-import { priorityName, stateWord } from '../words'
+import { answerIn, priorityName, stateWord } from '../words'
 import { ChangeActions, CommentBox } from './change'
 import { StartTask } from './launch'
 import { ActorMark, AreaMark, KindMark, kindOf, PriorityMark, StateMark, StateSymbol } from './marks'
@@ -47,7 +47,7 @@ function Actions({ open, detail }: { open: OpenTask; detail: TaskDetail }) {
         </Main>
       ) : detail.state === 'waiting' ? (
         <Main icon="open-external" onPress={() => openInBrowser(detail.url)}>
-          Answer in Ntasks
+          {answerIn(detail)}
         </Main>
       ) : null}
       {note === undefined ? null : (
