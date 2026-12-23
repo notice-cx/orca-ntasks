@@ -13,8 +13,8 @@
   "license": "MIT",
   "icon": "assets/icon.png",
   "cover": {
-    "path": "assets/cover.png",
-    "alt": "The Ntasks panel in Orca: ready tasks by Area, a task with its project, agent and Start button, and three selected tasks to start together."
+    "path": "assets/cover.webp",
+    "alt": "Ntasks: Pick up where the last agent stopped. A checklist, 1 of 3 done, and a route up Half Dome that Claude Code began and Codex continues."
   },
   "screenshots": [
     {

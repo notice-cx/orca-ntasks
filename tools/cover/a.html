@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>The valley: the hero of the README, with the panel standing in the woods</title>
+<link rel="stylesheet" href="cover.css" />
+<style>
+  /* The two ends of the art at its own size, brought together. The panel hides where they meet. */
+  .west,
+  .east {
+    position: absolute;
+    bottom: 0;
+    height: 778px;
+    background: url(valley.webp) 0 0 / 2022px 778px no-repeat;
+  }
+  .west {
+    width: 830px;
+  }
+  .east {
+    width: 1600px;
+    background-position: 100% 0;
+    mask: linear-gradient(90deg, transparent 770px, #000 830px);
+  }
+  .front {
+    inset: 0;
+    mask: url(#woods);
+  }
+  .logo {
+    left: 0;
+    right: 0;
+    top: 78px;
+    justify-content: center;
+    gap: 0.24em;
+    font-size: 164px;
+  }
+  h1 {
+    left: 0;
+    right: 0;
+    top: 262px;
+    text-align: center;
+    font-size: 67px;
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+    color: var(--moonlight);
+  }
+  .glow {
+    left: 250px;
+    top: 330px;
+    width: 1100px;
+    height: 760px;
+    background: radial-gradient(closest-side, rgb(70 100 200 / 0.26), rgb(39 69 180 / 0.08) 60%, transparent);
+    mix-blend-mode: screen;
+  }
+  .panel {
+    left: 488px;
+    top: 420px;
+    width: 624px;
+    height: 600px;
+    border-radius: 20px;
+    box-shadow:
+      0 0 0 1.5px rgb(150 178 255 / 0.3),
+      0 -1px 0 1.5px rgb(214 226 255 / 0.5),
+      0 30px 80px rgb(2 5 14 / 0.6);
+  }
+  .panel i {
+    left: 24px;
+    top: 12px;
+    width: 576px;
+    height: 366px;
+    background-image: url(panel-started.png);
+    background-position: -42px -356px;
+  }
+  /* The foot of the panel goes into the dark of the woods. */
+  .panel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(#0000 60%, rgb(8 17 46 / 0.85) 72%, #071029 80%);
+  }
+  .mist {
+    left: 380px;
+    bottom: 70px;
+    width: 840px;
+    height: 170px;
+    background: radial-gradient(closest-side, rgb(88 128 238 / 0.34), transparent);
+  }
+</style>
+<div class="west"></div>
+<div class="east"></div>
+<div class="glow"></div>
+<div class="panel"><i></i></div>
+<div class="mist"></div>
+<div class="front"><div class="west"></div><div class="east"></div></div>
+<svg class="shade" width="1600" height="1000">
+  <linearGradient id="dusk" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="800" y2="930">
+    <stop stop-color="#101c48" />
+    <stop offset=".55" stop-color="#1c2f70" />
+    <stop offset="1" stop-color="#fff" />
+  </linearGradient>
+</svg>
+<div class="logo"><svg viewBox="0 0 354 394"><use href="#n" /></svg>Ntasks</div>
+<h1>One task list for people and AI agents</h1>
+<svg width="0" height="0">
+  <path id="n" fill="currentColor" fill-rule="evenodd" d="M0 0H354V394H0ZM100 0H237V137ZM117 137H237V257H117ZM117 257V394H254Z" />
+</svg>
+<script type="module">
+  import { woods } from './woods.js'
+
+  woods({
+    from: 494,
+    to: 1112,
+    ground: (x) => 872 + 34 * Math.cos(((x - 800) / 300) * Math.PI * 0.5) ** 2,
+    height: 82,
+    seed: 7
+  })
+</script>

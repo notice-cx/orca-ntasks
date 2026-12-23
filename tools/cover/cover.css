@@ -1,0 +1,62 @@
+/* What the covers share: the page, the fonts and logo of ntasks.notice.cx, and the panel. */
+@font-face {
+  font-family: 'Inter';
+  src: url('../../node_modules/@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2');
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: 'Stack Sans Notch';
+  src: url('../../node_modules/@fontsource-variable/stack-sans-notch/files/stack-sans-notch-latin-wght-normal.woff2');
+  font-weight: 100 900;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+:root {
+  /* The sky of valley.webp, which goes on above it. */
+  --night: #0a0d15;
+  --ink: #f5f7ff;
+  --moonlight: #b4c9ff;
+}
+body {
+  position: relative;
+  width: 1600px;
+  height: 1000px;
+  overflow: hidden;
+  background: var(--night);
+  color: var(--ink);
+  font-family: Inter;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+}
+body > * {
+  position: absolute;
+}
+h1 {
+  font-weight: 600;
+  letter-spacing: -0.046em;
+}
+.logo {
+  display: flex;
+  align-items: baseline;
+  font: 500 1em/1 'Stack Sans Notch';
+  letter-spacing: -0.015em;
+}
+.logo svg {
+  height: 0.8em;
+  flex: none;
+}
+/* The panel's greys take a little of the night's blue. Its text and symbols keep their colours. */
+.panel {
+  overflow: hidden;
+  background: #172036;
+}
+.panel i {
+  position: absolute;
+  background: #000a22 no-repeat;
+  background-blend-mode: screen;
+}
+.shade {
+  mix-blend-mode: multiply;
+}

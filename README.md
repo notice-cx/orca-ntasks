@@ -4,7 +4,7 @@ See your [Ntasks](https://ntasks.notice.cx/) tasks in Orca's sidebar, and start 
 
 Ntasks is an open-source task list that people and their AI agents share. Agents claim work, record progress and ask you for decisions there. You run it on your own Cloudflare account, within the free plan. [Orca](https://orca.dev/) is a desktop app for running coding agents side by side, each in its own workspace.
 
-![The Ntasks panel in Orca: ready tasks by Area, a task with its project, agent and Start button, and three selected tasks to start together.](assets/cover.png)
+![Ntasks: Pick up where the last agent stopped. A checklist, 1 of 3 done, and a route up Half Dome that Claude Code began and Codex continues.](assets/cover.webp)
 
 ## What it does
 
@@ -134,7 +134,7 @@ orca plugin check .     # draws every screen with invented tasks
 orca plugin dev load .  # loads the folder into your Orca
 ```
 
-`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/orca-command.ts` runs the `orca` command. `src/match.ts` decides which project an Area's tasks belong to, and `src/session.ts` the order of several tasks and their split by project. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, with Google Chrome. Tests and pictures use invented tasks.
+`src/ntasks/` is the Ntasks client and knows nothing of Orca. `src/worker.ts` answers the panel, and holds the sign-in and the start of agents. `src/orca-command.ts` runs the `orca` command. `src/match.ts` decides which project an Area's tasks belong to, and `src/session.ts` the order of several tasks and their split by project. `src/panel.tsx` draws what `src/state.ts` holds. `node tools/marks.mjs` draws the symbols again, and `node tools/cover.mjs` the cover, both with Google Chrome. Tests and pictures use invented tasks.
 
 Report a problem in this repository's issues.
 

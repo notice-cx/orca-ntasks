@@ -1,0 +1,116 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>The route: a task's checklist as the way up Half Dome, from one agent to the next</title>
+<link rel="stylesheet" href="cover.css" />
+<style>
+  .dome {
+    inset: 0;
+    background: url(valley.webp) -1433px -150px / 3033px 1167px no-repeat;
+    filter: url(#crisp);
+  }
+  .logo {
+    left: 72px;
+    top: 72px;
+    font-size: 92px;
+  }
+  h1 {
+    left: 72px;
+    top: 212px;
+    font-size: 98px;
+    line-height: 1.05;
+  }
+  .panel {
+    left: 72px;
+    top: 612px;
+    width: 644px;
+    height: 314px;
+    border-radius: 20px;
+    box-shadow:
+      0 0 0 1.5px rgb(150 178 255 / 0.3),
+      0 30px 80px rgb(2 5 14 / 0.6);
+  }
+  .panel i {
+    left: 18px;
+    top: 22px;
+    width: 608px;
+    height: 268px;
+    background-image: url(panel-checklist.png);
+    background-position: -26px -20px;
+  }
+  .agent {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 50px;
+    padding: 0 20px 0 14px;
+    border-radius: 25px;
+    background: #0b1224;
+    box-shadow: 0 0 0 1.5px rgb(150 178 255 / 0.3);
+    font-size: 25px;
+    font-weight: 550;
+    letter-spacing: -0.01em;
+  }
+  .agent img {
+    width: 28px;
+  }
+  .claude {
+    left: 992px;
+    top: 800px;
+  }
+  .codex {
+    left: 1092px;
+    top: 640px;
+  }
+  .codex img {
+    filter: brightness(1.9);
+  }
+</style>
+<div class="dome"></div>
+<svg width="1600" height="1000" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- The art stands here at one and a half times its size, so its lines are sharpened. -->
+  <filter id="crisp" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1">
+    <feGaussianBlur stdDeviation="1.3" result="soft" />
+    <feComposite in="SourceGraphic" in2="soft" operator="arithmetic" k2="1.85" k3="-0.85" />
+  </filter>
+  <g id="route"></g>
+</svg>
+<div class="logo"><svg viewBox="0 0 354 394"><use href="#n" /></svg>tasks</div>
+<h1>Pick up where<br />the last agent<br />stopped</h1>
+<div class="panel"><i></i></div>
+<div class="agent claude"><img src="../../assets/marks/who-claude.png" />Claude Code</div>
+<div class="agent codex"><img src="../../assets/marks/who-codex.png" />Codex</div>
+<svg width="0" height="0">
+  <path id="n" fill="currentColor" fill-rule="evenodd" d="M0 0H354V394H0ZM100 0H237V137ZM117 137H237V257H117ZM117 257V394H254Z" />
+</svg>
+<script type="module">
+  /* Points are pixels of valley.webp, so the route stays on the rock when the art moves. */
+  const place = ([x, y]) => [(x - 955.3) * 1.5, (y - 100) * 1.5]
+  const curve = (points) => {
+    const p = points.map(place)
+    let d = `M${p[0]}`
+    for (let i = 0; i < p.length - 1; i++) {
+      const [before, from, to, after] = [p[i - 1] ?? p[i], p[i], p[i + 1], p[i + 2] ?? p[i + 1]]
+      const near = from.map((n, axis) => n + (to[axis] - before[axis]) / 6)
+      const far = to.map((n, axis) => n - (after[axis] - from[axis]) / 6)
+      d += `C${near} ${far} ${to}`
+    }
+    return d
+  }
+  const [reached, next, top] = [[1592, 628], [1690, 470], [1782, 207]]
+  const done = curve([[1395, 700], [1438, 690], [1505, 676], [1540, 640], reached])
+  const ahead = curve([
+    reached, [1640, 600], [1668, 560], [1662, 510], next, [1740, 440], [1762, 405],
+    [1830, 372], [1880, 330], [1872, 290], [1840, 262], [1800, 232], top
+  ])
+  /* The same symbols as in the panel's checklist. */
+  const pin = (point, symbol) =>
+    `<g transform="translate(${place(point)}) scale(3.6) translate(-7 -7)"><circle cx="7" cy="7" r="7.6" fill="#0b1224"/>${symbol}</g>`
+  const open = '<circle cx="7" cy="7" r="5" stroke="#dfe8ff" stroke-width="1.8"/>'
+  const met =
+    '<circle cx="7" cy="7" r="6" fill="#27995A"/><path d="M4.3 7.2l1.8 1.8 3.6-3.8" stroke="#fff" stroke-width="1.6"/>'
+  document.getElementById('route').innerHTML = `
+    <path d="${done}" stroke="#060b18" stroke-width="15"/><path d="${done}" stroke="#f5f7ff" stroke-width="6"/>
+    <path d="${ahead}" stroke="#060b18" stroke-width="13" stroke-opacity=".75"/>
+    <path d="${ahead}" stroke="#f5f7ff" stroke-width="5.5" stroke-dasharray=".1 15"/>
+    ${pin(reached, met)}${pin(next, open)}${pin(top, open)}`
+</script>
