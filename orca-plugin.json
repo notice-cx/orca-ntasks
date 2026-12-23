@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "ntasks",
   "name": "Ntasks",
-  "version": "0.2.1",
-  "description": "See the tasks you share with your AI agents in Orca's sidebar, and start an agent on one with a press. Works with your own Ntasks, the open-source task list for people and AI agents.",
+  "version": "0.3.0",
+  "description": "See the tasks you share with your AI agents in Orca's sidebar, and start an agent on one or several with a press. Works with your own Ntasks, the open-source task list for people and AI agents.",
   "author": {
     "name": "Notice",
     "url": "https://www.notice.cx/"
@@ -14,31 +14,31 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "The Ntasks panel in Orca: ready tasks by Area, a task with its project, agent and Start button, and the tasks waiting for a person."
+    "alt": "The Ntasks panel in Orca: ready tasks by Area, a task with its project, agent and Start button, and three selected tasks to start together."
   },
   "screenshots": [
     {
       "path": "assets/tasks-light.png",
-      "alt": "Three tabs of the panel: tasks ready to start, tasks waiting for a person, and tasks started from this Orca.",
+      "alt": "Three lists in the panel: tasks ready to start, tasks waiting for a person, and tasks started from this Orca.",
       "caption": "What is ready, and what waits for you.",
       "theme": "light"
     },
     {
       "path": "assets/tasks-dark.png",
-      "alt": "Three tabs of the panel: tasks ready to start, tasks waiting for a person, and tasks started from this Orca.",
+      "alt": "Three lists in the panel: tasks ready to start, tasks waiting for a person, and tasks started from this Orca.",
       "caption": "What is ready, and what waits for you.",
       "theme": "dark"
     },
     {
       "path": "assets/start-light.png",
-      "alt": "A ready task with its project, agent and Start button, the same task once started with Open workspace, and the list of started tasks.",
-      "caption": "Confirm the project and the agent, then press Start.",
+      "alt": "A task with its project, agent and Start button, five selected tasks from two projects with Start 2 agents, and the three tasks that one agent was given.",
+      "caption": "Give an agent one task or several. The project is already picked.",
       "theme": "light"
     },
     {
       "path": "assets/start-dark.png",
-      "alt": "A ready task with its project, agent and Start button, the same task once started with Open workspace, and the list of started tasks.",
-      "caption": "Confirm the project and the agent, then press Start.",
+      "alt": "A task with its project, agent and Start button, five selected tasks from two projects with Start 2 agents, and the three tasks that one agent was given.",
+      "caption": "Give an agent one task or several. The project is already picked.",
       "theme": "dark"
     },
     {
