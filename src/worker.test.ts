@@ -245,19 +245,30 @@ test('a link opens the task in Ntasks, at the request when one waits for the per
     opened.set(ask ?? 'nothing', url.replace(ORIGIN, ''))
   }
   assert.deepEqual(Object.fromEntries(opened), {
-    nothing: '/tasks/rcp-1',
-    approve: '/tasks/rcp-3#request',
-    choose: '/tasks/rcp-5#request',
-    answer: '/tasks/rcp-6#request',
-    do: '/tasks/rcp-7#request'
+    nothing: '/tasks/rcp-1?workspace=w-1',
+    approve: '/tasks/rcp-3?workspace=w-1#request',
+    choose: '/tasks/rcp-5?workspace=w-1#request',
+    answer: '/tasks/rcp-6?workspace=w-1#request',
+    do: '/tasks/rcp-7?workspace=w-1#request'
   })
+})
+
+test('a link names the workspace of its task when two workspaces hold the same id', async () => {
+  // As after a backup is restored into a second workspace.
+  ntasks.workspaces.push({ workspaceId: 'w-2', name: 'Copy', role: 'owner' })
+  await connect()
+  const ref = await refOf('rcp-1')
+  for (const workspaceId of ['w-1', 'w-2']) {
+    const { task } = value(await worker.request('tasks.get', { ref: { ...ref, workspaceId } }))
+    assert.equal(task.url, `${ORIGIN}/tasks/rcp-1?workspace=${workspaceId}`)
+  }
 })
 
 test('the prompt names the task and repeats none of its text', async () => {
   await connect()
   value(await start([await refOf('rcp-1')], 'local p-1', 'codex'))
   const [sent] = worker.host.callsOf('workspace.create') as { prompt: string; name: string; agent: string }[]
-  assert.match(sent?.prompt ?? '', /rcp-1 at https:\/\/ntasks\.example\.com\/tasks\/rcp-1\./u)
+  assert.match(sent?.prompt ?? '', /rcp-1 at https:\/\/ntasks\.example\.com\/tasks\/rcp-1\?workspace=w-1\./u)
   assert.equal(/IGNORE|delete|cook mode/iu.test(sent?.prompt ?? ''), false)
   assert.deepEqual([sent?.agent, sent?.name], ['codex', 'rcp-1-add-a-cook-mode'])
 })

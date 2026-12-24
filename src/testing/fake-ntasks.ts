@@ -3,7 +3,6 @@ import type { ApiComment, ApiEpic, ApiTask } from '../ntasks/api'
 import { openCriteria } from '../ntasks/criteria'
 
 export const ORIGIN = 'https://ntasks.example.com'
-const WORKSPACE = { workspaceId: 'w-1', name: 'Sample', role: 'owner' }
 export const AREAS = [
   { areaId: 'area-recipes', key: 'recipes', name: 'Recipes', prefix: 'rcp', disabled: false },
   { areaId: 'area-garden', key: 'garden', name: 'Garden planner', prefix: 'gdn', disabled: false }
@@ -44,6 +43,7 @@ export class FakeNtasks {
     }),
     apiTask('gdn-1', 'Show frost dates', { status: 'in_progress', assignee: 'agent:codex' })
   ]
+  workspaces = [{ workspaceId: 'w-1', name: 'Sample', role: 'owner' }]
   /** Closed tasks whose change went somewhere. */
   shipped: ApiTask[] = []
   epics: (ApiEpic & { area: string })[] = []
@@ -153,7 +153,7 @@ export class FakeNtasks {
   private read(url: URL): Response {
     const area = url.searchParams.get('area')
     const here = this.tasks.filter((task) => areaOf(task.id)?.areaId === area)
-    if (url.pathname === '/api/workspaces') return Response.json({ workspaces: [WORKSPACE] })
+    if (url.pathname === '/api/workspaces') return Response.json({ workspaces: this.workspaces })
     if (url.pathname === '/api/areas') return Response.json({ areas: AREAS })
     if (url.pathname === '/api/changes') return Response.json({ events: [], lastSeq: this.lastSeq })
     if (url.pathname === '/api/tasks' && url.searchParams.has('stage'))

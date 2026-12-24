@@ -195,7 +195,7 @@ export class NtasksSource {
       can: actionsOn(task),
       criteria: openCriteria(task.acceptance),
       // `#request` opens a task that waits for the person at what they answer.
-      url: `${this.pageOf(task.id)}${isWaiting(task) ? '#request' : ''}`,
+      url: `${this.pageOf(ref.workspaceId, task.id)}${isWaiting(task) ? '#request' : ''}`,
       description: cut(task.description, LONG_TEXT),
       acceptance: cut(task.acceptance, LONG_TEXT),
       checklist: checklistOf(task.acceptance),
@@ -278,8 +278,9 @@ export class NtasksSource {
     return []
   }
 
-  private pageOf(id: string): string {
-    return `${this.api.origin}/tasks/${encodeURIComponent(id)}`
+  /** Names the workspace, because two of a person's workspaces can hold a task with the same id. */
+  private pageOf(workspaceId: string, id: string): string {
+    return `${this.api.origin}/tasks/${encodeURIComponent(id)}?workspace=${encodeURIComponent(workspaceId)}`
   }
 
   /** Reads a task where `ref` says it is, then where its id says: a linked task can be in another Area. */
@@ -308,13 +309,13 @@ export class NtasksSource {
   startRecipe(tasks: readonly [Pick<TaskItem, 'ref' | 'title'>, ...Pick<TaskItem, 'ref' | 'title'>[]]): StartRecipe {
     const [{ ref, title }] = tasks
     const { id } = ref
-    const at = (taskId: string) => `${taskId} at ${this.pageOf(taskId)}`
+    const at = (task: TaskRef) => `${task.id} at ${this.pageOf(task.workspaceId, task.id)}`
     if (tasks.length > 1)
       return {
         workspaceName: `${id}-and-${tasks.length - 1}-more`,
         agentPrompt: [
           `Work on these ${tasks.length} Ntasks tasks, one at a time and in this order:`,
-          ...tasks.map((task, index) => `${index + 1}. ${at(task.ref.id)}`),
+          ...tasks.map((task, index) => `${index + 1}. ${at(task.ref)}`),
           `Use the tools of the ntasks MCP server, and call get_task_guide first. For each task, call claim_task when you start on it and not before, then get_task to read it in full, and follow the guide as you work. Finish it and close it with its proof before you claim the next.`,
           `If another agent holds a task or it is not ready, leave it and go on with the next. If you get stuck on one, say why in a comment on it, release it and go on.`,
           `At the end, tell me which tasks you closed, and which you could not do and why. If you have no ntasks tools, stop and tell me.`
@@ -323,7 +324,7 @@ export class NtasksSource {
     return {
       workspaceName: workspaceName(id, title),
       agentPrompt: [
-        `Work on Ntasks task ${at(id)}.`,
+        `Work on Ntasks task ${at(ref)}.`,
         `Use the tools of the ntasks MCP server: call get_task_guide, then claim_task with task ${id}, then get_task to read it in full, and follow the guide as you work.`,
         `If another agent holds the task, or you have no ntasks tools, stop and tell me.`
       ].join('\n')

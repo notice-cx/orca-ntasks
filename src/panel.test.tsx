@@ -139,7 +139,7 @@ for (const { id, says, task } of [
   test(`a task waiting for the person is not started: "${says}" opens it at the request`, async () => {
     const waiting = board.tasks.find((one) => one.ref.id === id)
     assert.ok(waiting)
-    const url = `${ADDRESS}/tasks/${id}#request`
+    const url = `${ADDRESS}/tasks/${id}?workspace=w-1#request`
     panel = await open({ 'tasks.get': ok({ task: { ...decision, ...waiting, ...task, url }, started: null }) })
     await panel.press({ role: 'button', text: /For you/ })
     await panel.press({ role: 'button', text: new RegExp(waiting.title) })
