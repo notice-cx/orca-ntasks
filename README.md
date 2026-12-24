@@ -40,7 +40,7 @@ They are the ones Ntasks uses, and a screen reader says each one's name.
 For each Area, the first of these that gives one answer:
 
 1. The project you last chose for the Area.
-2. The project whose Git remote is the GitHub repository the Area's finished tasks went to. A fork counts when you have no clone of the repository itself.
+2. The project whose Git remote is the GitHub repository the Area's finished tasks went to: the latest ones, or older ones when none finished in the last eight weeks. A fork counts when you have no clone of the repository itself.
 3. The project, or its repository, with the same name as the Area. Capitals, spaces and dashes make no difference. A project whose repository is known to be another one does not count.
 
 When none fits, or two fit as well, the panel asks you once for that Area. What you choose is kept from then on, for the agent too, and an update of the plugin keeps it.

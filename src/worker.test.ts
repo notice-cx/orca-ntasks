@@ -22,6 +22,8 @@ const PROJECTS = [
   { id: 'p-3', name: 'notes', kind: 'folder', hostId: 'local', path: '/notes' }
 ]
 let projects = PROJECTS
+/** Made by a test, and removed after it. */
+const folders: string[] = []
 const row = (id: string, name: string) =>
   ({ id, name, projectId: 'p-1', kind: 'worktree', path: `/w/${id}`, branch: null, hostId: 'local' }) as const
 
@@ -59,6 +61,7 @@ afterEach(async () => {
   await worker.deactivate()
   command.remove()
   globalThis.fetch = realFetch
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
   assert.deepEqual(worker.refusals, [])
 })
 
@@ -320,6 +323,57 @@ test('finds the project by the repository its finished work went to', async () =
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+/** Adds a project called `web` to Orca: a clone of green-thumb/planner, whose name fits no Area. */
+async function addClone(): Promise<void> {
+  const path = await mkdtemp(join(tmpdir(), 'orca-ntasks-'))
+  folders.push(path)
+  await mkdir(join(path, '.git'))
+  await writeFile(join(path, '.git/config'), '[remote "origin"]\n\turl = git@github.com:Green-Thumb/Planner.git\n')
+  projects = [{ id: 'web', name: 'web', kind: 'git', hostId: 'local', path }, ...PROJECTS.slice(0, 1)]
+}
+const planner = apiTask('gdn-9', 'Sow', { delivery: { repository: 'Green-Thumb/Planner' } })
+
+test('finds the project of an Area whose last work is older than Ntasks lists tasks for', async () => {
+  await addClone()
+  ntasks.shipped = [planner]
+  ntasks.shippedDaysAgo = 90
+  ntasks.repositories = { 'area-garden': ['green-thumb/planner'] }
+  await connect()
+  const { areas } = await optionsFor('area-garden')
+  assert.deepEqual(areas['area-garden'], { projectKey: 'local web', why: 'repository', likely: [] })
+})
+
+test('follows the latest work of an Area that has shipped from several repositories', async () => {
+  await addClone()
+  ntasks.shipped = [planner]
+  ntasks.repositories = { 'area-garden': ['green-thumb/old-planner', 'green-thumb/planner'] }
+  await connect()
+  assert.equal((await optionsFor('area-garden')).areas['area-garden']?.projectKey, 'local web')
+})
+
+test('asks once about an Area that has shipped nothing', async () => {
+  await addClone()
+  // What another Area shipped says nothing about this one.
+  ntasks.repositories = { 'area-recipes': ['green-thumb/planner'] }
+  await connect()
+  const asked = { projectKey: null, why: null, likely: [] }
+  assert.deepEqual((await optionsFor('area-garden')).areas['area-garden'], asked)
+  await worker.request('start.choose', { areaId: 'area-garden', projectKey: 'local web' })
+  assert.equal((await optionsFor('area-garden')).areas['area-garden']?.why, 'chosen')
+})
+
+test('picks projects as before with an Ntasks that cannot list repositories', async () => {
+  await addClone()
+  ntasks.repositories = null
+  ntasks.shipped = [planner]
+  ntasks.shippedDaysAgo = 20
+  await connect()
+  const { areas } = await optionsFor('area-garden', 'area-recipes')
+  assert.deepEqual([areas['area-garden']?.projectKey, areas['area-garden']?.why], ['local web', 'repository'])
+  // Nothing shipped here, so an equal name is enough.
+  assert.deepEqual([areas['area-recipes']?.projectKey, areas['area-recipes']?.why], ['local p-1', 'name'])
 })
 
 test('starts a task once, however often it is pressed', async () => {

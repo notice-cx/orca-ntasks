@@ -267,6 +267,10 @@ export class NtasksSource {
     return reading
   }
 
+  /**
+   * The latest work comes first: it follows an Area that moved to another repository, and counts a
+   * change Ntasks has not seen merged. Ntasks's own list has neither, and knows work of any age.
+   */
   private async readRepositories(area: TaskArea): Promise<readonly string[]> {
     for (const days of SHIPPED_DAYS) {
       const found = (await this.api.shipped(area, days)).flatMap(({ delivery }) => {
@@ -275,7 +279,7 @@ export class NtasksSource {
       })
       if (found.length > 0) return [...new Set(found)]
     }
-    return []
+    return this.api.repositories(area)
   }
 
   /** Names the workspace, because two of a person's workspaces can hold a task with the same id. */

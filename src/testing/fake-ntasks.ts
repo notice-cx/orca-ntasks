@@ -44,8 +44,11 @@ export class FakeNtasks {
     apiTask('gdn-1', 'Show frost dates', { status: 'in_progress', assignee: 'agent:codex' })
   ]
   workspaces = [{ workspaceId: 'w-1', name: 'Sample', role: 'owner' }]
-  /** Closed tasks whose change went somewhere. */
+  /** Closed tasks whose change went somewhere, and how long ago they closed. */
   shipped: ApiTask[] = []
+  shippedDaysAgo = 0
+  /** The repositories Ntasks lists for each Area that has any. Null for an Ntasks too old to list them. */
+  repositories: Record<string, readonly string[]> | null = {}
   epics: (ApiEpic & { area: string })[] = []
   version = 70
   /** Set to make every request fail, as with no network. */
@@ -156,8 +159,14 @@ export class FakeNtasks {
     if (url.pathname === '/api/workspaces') return Response.json({ workspaces: this.workspaces })
     if (url.pathname === '/api/areas') return Response.json({ areas: AREAS })
     if (url.pathname === '/api/changes') return Response.json({ events: [], lastSeq: this.lastSeq })
-    if (url.pathname === '/api/tasks' && url.searchParams.has('stage'))
-      return Response.json({ tasks: this.shipped.filter((task) => areaOf(task.id)?.areaId === area), lastSeq: this.lastSeq })
+    if (url.pathname === '/api/tasks' && url.searchParams.has('stage')) {
+      const recent = this.shippedDaysAgo <= Number(url.searchParams.get('closedDays'))
+      const tasks = this.shipped.filter((task) => recent && areaOf(task.id)?.areaId === area)
+      return Response.json({ tasks, lastSeq: this.lastSeq })
+    }
+    const [, listed] = /^\/api\/areas\/([^/]+)\/repositories$/u.exec(url.pathname) ?? []
+    if (listed !== undefined && this.repositories !== null)
+      return Response.json({ repositories: (this.repositories[listed] ?? []).map((repository) => ({ repository })) })
     if (url.pathname === '/api/tasks')
       return Response.json({
         tasks: here.filter((task) => task.status !== 'closed'),

@@ -136,6 +136,21 @@ export class NtasksApi {
     return (await this.read<{ tasks: readonly ApiTask[] }>('/api/tasks', query, workspaceId)).tasks
   }
 
+  /**
+   * Every repository an Area's changes were merged or went live in, as `owner/name` in lower case.
+   * None when this Ntasks is too old to list them.
+   */
+  async repositories({ workspaceId, areaId }: Place): Promise<readonly string[]> {
+    const path = `/api/areas/${encodeURIComponent(areaId)}/repositories`
+    try {
+      const { repositories } = await this.read<{ repositories: readonly { repository: string }[] }>(path, {}, workspaceId)
+      return repositories.map(({ repository }) => repository)
+    } catch (error) {
+      if (error instanceof NtasksError && error.code === 'not_found') return []
+      throw error
+    }
+  }
+
   /** Whether anything in the workspace changed after `lastSeq`: the API's cheapest read. */
   async changedSince(workspaceId: string, lastSeq: number): Promise<boolean> {
     const page = await this.read<{ lastSeq: number }>(
